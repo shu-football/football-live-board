@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 300">
+<defs>
+  <radialGradient id="light" cx=".32" cy=".27" r=".76">
+    <stop stop-color="#fff"/><stop offset=".48" stop-color="#f3f9ff"/><stop offset=".82" stop-color="#9cbbff"/><stop offset="1" stop-color="#577be2"/>
+  </radialGradient>
+  <radialGradient id="shade" cx=".29" cy=".28" r=".77">
+    <stop stop-color="#315db5"/><stop offset=".63" stop-color="#071c5b"/><stop offset="1" stop-color="#030f3c"/>
+  </radialGradient>
+  <pattern id="dots" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.5" fill="#fff"/></pattern>
+  <clipPath id="ball"><circle r="145"/></clipPath>
+</defs>
+<g fill="none" stroke="#7fafff" opacity=".52" transform="translate(560 145) rotate(-31)">
+  <ellipse rx="260" ry="120"/>
+  <ellipse rx="274" ry="124"/>
+  <ellipse rx="288" ry="128"/>
+  <ellipse rx="302" ry="132"/>
+  <ellipse rx="316" ry="136"/>
+  <ellipse rx="330" ry="140"/>
+  <ellipse rx="344" ry="144"/>
+  <ellipse rx="358" ry="148"/>
+  <ellipse rx="372" ry="152"/>
+  <ellipse rx="386" ry="156"/>
+  <ellipse rx="400" ry="160"/>
+</g>
+<path d="M100 300 687 -12H910L305 300" fill="#214fdc"/>
+<path d="M120 300 692 0H748L176 300M405 300 840 63V130L517 300" fill="url(#dots)" opacity=".48"/>
+<path d="M174 250 710 -6H771L280 225 412 150M710 175 840 81V116Z" fill="#daff50"/>
+<path d="M120 243 530 37 479 78M315 280 767 63 371 273" fill="#55a4ff"/>
+<g transform="translate(573 159) rotate(-21)">
+  <circle r="150" fill="#031557" opacity=".48" transform="translate(-21 14)"/>
+  <circle r="145" fill="url(#light)"/>
+  <g clip-path="url(#ball)">
+    <path fill="none" stroke="#566eab" stroke-width="2.2" d="M-5 -57 -24 -102M39 -23 98 -28M26 35 64 83M-41 34 -76 71M-60 -24 -121 -33M-80 -130 -123 -83M20 -135 93 -101M146 20 108 70M-34 144 20 114M-142 20 -112 67"/>
+    <path fill="url(#shade)" d="M-8 -63 Q22 -46 45 -24 L27 40Q-8 44 -43 34L-62 -26Z
+      M-87 -128 Q-37 -151 28 -141L20 -117 -25 -97 -74 -106Z
+      M-146 -70 -119 -88 -90 -73 -111 -28 -145 -2Z
+      M111 -104Q144 -71 149 -20L133 8 95 -24 88 -76Z
+      M57 77 111 62 111 103 65 142 15 120Z
+      M-112 63 -72 67 -42 108 -70 138 -119 106Z"/>
+    <path d="M-142 58Q-75 146 56 102L89 80 165 -12V162H-140Z" fill="url(#dots)" opacity=".35"/>
+  </g>
+  <circle r="144" fill="none" stroke="#ccdeff" stroke-width="2"/>
+</g>
+<path fill="#dafe52" d="m546 298 283-154-191 131 56-20-56 43z"/>
+<path fill="#0a2a9d" d="m638 300 202-91v91z"/>
+</svg>

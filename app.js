@@ -3,15 +3,27 @@ const SEASONS_LIST_KEY = "football_live_board_seasons";
 
 function storageKey(season) { return `${STORAGE_KEY_PREFIX}_${season}`; }
 
+let listedSeasons;
+let seasonRequest = 0;
+let cloudBaseline = null;
+
+function cleanSeasons(list) {
+  return [...new Set(list.filter((s) => typeof s === "string" && /^\d{4}$/.test(s)))].sort();
+}
+
 function getKnownSeasons() {
+  if (listedSeasons) return [...listedSeasons];
   try {
     const raw = localStorage.getItem(SEASONS_LIST_KEY);
-    return raw ? JSON.parse(raw) : ["2026"];
-  } catch { return ["2026"]; }
+    const saved = raw ? JSON.parse(raw) : [];
+    return cleanSeasons(["2026", "2027", ...(Array.isArray(saved) ? saved : [])]);
+  } catch { return ["2026", "2027"]; }
 }
 
 function saveKnownSeasons(list) {
-  localStorage.setItem(SEASONS_LIST_KEY, JSON.stringify(list));
+  listedSeasons = cleanSeasons(list);
+  try { localStorage.setItem(SEASONS_LIST_KEY, JSON.stringify(listedSeasons)); }
+  catch { /* Private browsing can disable storage; the server remains authoritative. */ }
 }
 
 function migrateV3toV4() {
@@ -163,14 +175,30 @@ function makeId() {
 
 function normalizeTeamName(raw) { return TEAM_ALIASES[raw?.trim()] || raw?.trim(); }
 function normalizePlayerName(raw) { return raw.replace(/\s+/g, " ").trim(); }
-function formatDate(dateStr) { const d = new Date(dateStr); return `${d.getMonth() + 1}月${d.getDate()}日`; }
+function formatDate(dateStr) { const [, m, d] = dateStr.split("-"); return `${Number(m)}月${Number(d)}日`; }
 function buildDateStr(m, d) { return `${state.currentSeason}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`; }
 
 function loadLocal() {
+  const year = state.currentSeason;
+  const legacy = year === "2026";
+  state.groupATeams = legacy ? [...CONFIG.groups.A] : [];
+  state.groupBTeams = legacy ? [...CONFIG.groups.B] : [];
+  state.matches = legacy ? CONFIG.matches.map((m) => ({ ...m })) : [];
+  state.knockoutMatches = legacy ? CONFIG.knockoutMatches.map((m) => ({ ...m })) : [];
+  state.matchSchedule = state.matches.map((m) => ({ ...m }));
+  state.knockoutSchedule = state.knockoutMatches.map((m) => ({ ...m }));
+  state.scorers = legacy ? INITIAL_SCORERS.map((s) => ({ ...s, id: makeId() })) : [];
+  state.cards = legacy ? INITIAL_CARDS.map((c) => ({ ...c, id: makeId() })) : [];
+  state.players = [];
+  state.matchMedia = [];
+  state.lastNoticeHash = "";
+  state.cardRules = { yellowThreshold: legacy ? 2 : 3 };
   try {
-    const raw = localStorage.getItem(storageKey(state.currentSeason));
-    if (!raw) return;
+    const key = storageKey(year);
+    const raw = state.mode === "offline" ? localStorage.getItem(key + "_public") || localStorage.getItem(key) : localStorage.getItem(key);
+    if (!raw) return false;
     const parsed = JSON.parse(raw);
+    if (parsed.season && parsed.season !== year) return false;
     if (Array.isArray(parsed.matchSchedule)) state.matchSchedule = parsed.matchSchedule;
     if (Array.isArray(parsed.knockoutSchedule)) state.knockoutSchedule = parsed.knockoutSchedule;
     if (Array.isArray(parsed.groupATeams)) state.groupATeams = parsed.groupATeams;
@@ -179,15 +207,20 @@ function loadLocal() {
     if (Array.isArray(parsed.knockoutMatches)) state.knockoutMatches = parsed.knockoutMatches;
     if (Array.isArray(parsed.scorers)) state.scorers = parsed.scorers;
     if (Array.isArray(parsed.cards)) state.cards = parsed.cards;
-    if (Array.isArray(parsed.players)) state.players = parsed.players;
-    if (parsed.cardRules) state.cardRules = parsed.cardRules;
+    if (state.mode === "local" && Array.isArray(parsed.players)) state.players = parsed.players;
+    if (parsed.cardRules) Object.assign(state.cardRules, parsed.cardRules);
     if (typeof parsed.lastNoticeHash === "string") state.lastNoticeHash = parsed.lastNoticeHash;
     if (Array.isArray(parsed.matchMedia)) state.matchMedia = parsed.matchMedia;
-  } catch (e) { console.warn(e); }
+    return true;
+  } catch { return false; }
 }
 
 function saveLocal() {
-  localStorage.setItem(storageKey(state.currentSeason), JSON.stringify({
+  if (state.mode === "offline") return;
+  const shared = state.mode === "cloud";
+  const key = storageKey(state.currentSeason) + (shared ? "_public" : "");
+  const cache = {
+    season: state.currentSeason,
     matchSchedule: state.matchSchedule,
     knockoutSchedule: state.knockoutSchedule,
     groupATeams: state.groupATeams,
@@ -196,47 +229,76 @@ function saveLocal() {
     knockoutMatches: state.knockoutMatches,
     scorers: state.scorers,
     cards: state.cards,
-    players: state.players,
+    players: shared ? [] : state.players,
     matchMedia: state.matchMedia,
     cardRules: state.cardRules,
     lastNoticeHash: state.lastNoticeHash
-  }));
+  };
+  try { localStorage.setItem(key, JSON.stringify(cache)); }
+  catch (error) { if (!shared) throw error; }
+}
+
+function useOfflineSeason() {
+  state.mode = "offline";
+  state.supabase = null;
+  cloudBaseline = null;
+  clearAdminSession();
+  const cached = loadLocal();
+  const source = cached ? "本机缓存，可能不是最新" : state.currentSeason === "2026" ? "历史资料，非实时赛果" : "暂无本机缓存";
+  state.syncStatus = `云端不可用 · 只读 · ${source}，请刷新重试`;
 }
 
 async function switchSeason(newSeason) {
-  saveLocal();
+  if (!/^\d{4}$/.test(newSeason) || state.cloudSaving) {
+    renderSeasonSelector();
+    return false;
+  }
+  const request = ++seasonRequest;
+  const changedSeason = state.currentSeason !== newSeason;
+  cloudBaseline = null;
   state.currentSeason = newSeason;
-  state.matches = [];
-  state.knockoutMatches = [];
-  state.scorers = [];
-  state.cards = [];
-  state.players = [];
-  state.matchSchedule = [];
-  state.knockoutSchedule = [];
-  state.groupATeams = [];
-  state.groupBTeams = [];
-  state.matchMedia = [];
-  state.lastNoticeHash = "";
-
-  loadLocal();
-
-  // If empty new season, use CONFIG defaults for 2026
-  if (newSeason === "2026" && state.matchSchedule.length === 0) {
-    state.groupATeams = [...CONFIG.groups.A];
-    state.groupBTeams = [...CONFIG.groups.B];
-    state.matchSchedule = CONFIG.matches.map((m) => ({ ...m }));
-    state.knockoutSchedule = CONFIG.knockoutMatches.map((m) => ({ ...m }));
-    state.matches = CONFIG.matches.map((m) => ({ ...m }));
-    state.scorers = INITIAL_SCORERS.map((s) => ({ ...s, id: makeId() }));
-    state.cards = INITIAL_CARDS.map((c) => ({ ...c, id: makeId() }));
-  }
-
-  if (state.mode === "cloud" && state.supabase) {
-    try { await loadCloudData(); } catch (e) { console.warn(e); }
-  }
-
+  state.seasonLoading = true;
+  if (state.mode === "cloud") {
+    state.canEdit = false;
+    state.syncStatus = `正在加载 ${newSeason} 赛季…`;
+    updateModeUI();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 10000);
+    try {
+      await loadCloudData(controller.signal);
+      if (request !== seasonRequest) return false;
+      state.canEdit = ["owner", "admin", "media_editor"].includes(state.adminRole);
+    } catch {
+      if (request !== seasonRequest) return false;
+      useOfflineSeason();
+    } finally { window.clearTimeout(timer); }
+  } else if (state.mode === "offline") useOfflineSeason();
+  else loadLocal();
+  state.seasonLoading = false;
+  const url = new URL(window.location.href);
+  url.searchParams.set("season", newSeason);
+  if (url.protocol !== "file:") window.history.replaceState(null, "", url);
+  renderSeasonSelector();
   populateTeamSelects();
+  if (changedSeason) {
+    for (const id of ["playerForm", "scorerForm", "cardForm", "quickDeleteScorerForm", "quickDeleteCardForm", "mediaUploadForm"]) {
+      document.getElementById(id)?.reset();
+    }
+    for (const id of ["groupStartDate", "pastePlayersInput", "noticeInput", "excelFileInput", "importBackupInput"]) {
+      const input = document.getElementById(id);
+      if (input) input.value = "";
+    }
+    const force = document.querySelector("#forceParseNotice");
+    if (force) force.checked = false;
+    document.querySelectorAll("datalist, #seasonConfigResult, #playerPoolResult, #parseResult, #backupResult, #mediaUploadResult")
+      .forEach((el) => { el.textContent = ""; });
+  }
+  const summary = document.querySelector("#summaryDate");
+  if (summary) summary.value = state.matches.filter((m) => m.score).map((m) => m.date).sort().pop() || "";
+  const mediaFilter = document.querySelector("#mediaDateFilter");
+  if (mediaFilter) mediaFilter.value = "";
   renderAll();
+  return state.mode !== "offline";
 }
 
 function hashText(text) {
@@ -299,9 +361,19 @@ function updateModeUI() {
   const isFullAdmin = state.canEdit && !state.isMediaOnly;
   const label = state.isMediaOnly ? "媒体编辑模式" : "管理员模式";
   badge.textContent = state.canEdit ? `${label} (${email})` : "只读浏览模式";
-  backendStatus.textContent = state.mode === "cloud"
-    ? "后端状态：Supabase 已连接，数据全员共享。"
-    : "后端状态：未配置 Supabase，当前使用本地数据。";
+  backendStatus.textContent = state.syncStatus || (state.mode === "cloud" ? "已连接赛事数据库" : "本机演示");
+  document.body.classList.toggle("is-admin", isFullAdmin);
+  document.body.classList.toggle("can-media", state.canEdit);
+  const sync = document.querySelector("#syncMessage");
+  sync.hidden = !state.syncStatus;
+  sync.textContent = state.syncStatus || "";
+  if (state.mode === "offline") {
+    const retry = document.createElement("button");
+    retry.textContent = "重新连接";
+    retry.onclick = () => window.location.reload();
+    sync.append("　", retry);
+  }
+  document.querySelector("#adminLoginForm").hidden = state.mode !== "cloud";
   adminOnly.forEach((el) => el.classList.toggle("hidden", !isFullAdmin));
   mediaEditorOnly.forEach((el) => el.classList.toggle("hidden", !state.canEdit));
   if (adminManageForm) adminManageForm.classList.toggle("hidden", !state.canManageAdmins || !isFullAdmin);
@@ -311,6 +383,9 @@ function updateModeUI() {
 function teamStats(groupCode) {
   const teams = groupCode === "A" ? state.groupATeams : state.groupBTeams;
   if (!teams || teams.length === 0) return [];
+  if (state.currentSeason !== "2026") {
+    return Rankings.calculate(teams, state.matches.filter(m => m.group === groupCode), state.cardRules?.tieDecisions);
+  }
   const map = Object.fromEntries(teams.map((t) => [t, { team: t, played: 0, win: 0, draw: 0, lose: 0, gf: 0, ga: 0, gd: 0, points: 0 }]));
   state.matches.filter((m) => m.group === groupCode && Array.isArray(m.score)).forEach((m) => {
     const [h, a] = m.score; const home = map[m.home]; const away = map[m.away];
@@ -326,284 +401,112 @@ function teamStats(groupCode) {
 
 function renderStandings(groupCode, selector) {
   const tbody = document.querySelector(selector);
-  tbody.innerHTML = teamStats(groupCode).map((r, i) => {
-    const qualifyClass = i < 4 ? `qualify qualify-${i + 1}` : "";
-    return `<tr class="${qualifyClass}">
-    <td>${i + 1}</td><td>${r.team}</td><td>${r.played}</td><td>${r.win}</td><td>${r.draw}</td><td>${r.lose}</td>
-    <td>${r.gf}</td><td>${r.ga}</td><td>${r.gd}</td><td>${r.points}</td>
-  </tr>`;
-  }).join("");
+  const finished = isGroupComplete(groupCode);
+  const rows = teamStats(groupCode);
+  tbody.innerHTML = rows.map((r, i) => {
+    const name = DomUtils.escapeHtml(r.team);
+    const pending = r.pendingTie && finished;
+    const rank = pending ? "待定" : (r.played || finished ? i + 1 : "–");
+    return `<tr class="${i < 4 && r.played && !pending ? "qualify" : ""}">
+    <td>${rank}</td><td><button class="team-link" data-team="${name}">${name}</button></td>
+    <td>${r.played}</td><td>${r.win}</td><td>${r.draw}</td><td>${r.lose}</td>
+    <td>${r.gf}</td><td>${r.ga}</td><td>${r.gd > 0 ? "+" : ""}${r.gd}</td><td>${r.points}</td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="10" class="empty">等待公布分组</td></tr>';
 }
 
 function isGroupComplete(groupCode) {
-  const groupMatches = state.matches.filter((m) => m.group === groupCode);
-  return groupMatches.length > 0 && groupMatches.every((m) => Array.isArray(m.score));
+  const teams = groupCode === "A" ? state.groupATeams : state.groupBTeams;
+  return ScheduleUtils.completeRoundRobin(teams, state.matches.filter(m => m.group === groupCode));
 }
 
-// ========== 淘汰赛核心逻辑 ==========
-
-// 获取淘汰赛比赛的胜者和败者
 function getMatchWinner(match) {
-  if (!match || !Array.isArray(match.score)) return null;
+  if (!ScheduleUtils.validScore(match?.score)) return null;
   const [home, away] = match.score;
-  if (home > away) return { winner: "home", loser: "away" };
-  if (home < away) return { winner: "away", loser: "home" };
-  // 平局看点球
-  if (Array.isArray(match.penalty)) {
-    const [pHome, pAway] = match.penalty;
-    if (pHome > pAway) return { winner: "home", loser: "away" };
-    if (pHome < pAway) return { winner: "away", loser: "home" };
-  }
-  return null; // 无法判断
+  const result = home === away ? match.penalty : match.score;
+  if (!ScheduleUtils.validScore(result) || result[0] === result[1]) return null;
+  return result[0] > result[1] ? { winner: "home", loser: "away" } : { winner: "away", loser: "home" };
 }
 
-// 获取淘汰赛比赛的实际队伍名
-function getKnockoutMatchTeams(matchId) {
-  const match = state.knockoutMatches.find((m) => m.id === matchId);
+function qualifiedSeeds() {
+  const seeds = {};
+  if (!isGroupComplete("A") || !isGroupComplete("B")) return seeds;
+  for (const group of ["A", "B"]) {
+    teamStats(group).slice(0, 4).forEach((row, i) => {
+      if (!row.pendingTie) seeds[group + (i + 1)] = row.team;
+    });
+  }
+  return Object.keys(seeds).length === 8 ? seeds : {};
+}
+
+// Only resolve a team when the prerequisite match has two known sides and a winner.
+function getKnockoutMatchTeams(matchId, seeds = qualifiedSeeds()) {
+  const match = state.knockoutMatches.find(m => m.id === matchId);
   if (!match) return { home: null, away: null };
-
-  // QF 轮次：从小组排名获取
   if (match.round === "QF") {
-    const aStats = teamStats("A");
-    const bStats = teamStats("B");
-    const seedMap = {
-      "A1": aStats[0]?.team, "A2": aStats[1]?.team, "A3": aStats[2]?.team, "A4": aStats[3]?.team,
-      "B1": bStats[0]?.team, "B2": bStats[1]?.team, "B3": bStats[2]?.team, "B4": bStats[3]?.team
-    };
-    return {
-      home: seedMap[match.homeSeed] || null,
-      away: seedMap[match.awaySeed] || null
-    };
+    return { home: seeds[match.homeSeed] || null, away: seeds[match.awaySeed] || null };
   }
-
-  // SF/Third/Final 轮次：从前序比赛结果获取
-  const resolveTeam = (fromRef) => {
-    if (!fromRef) return null;
-    const lastDash = fromRef.lastIndexOf("-");
-    const fromMatchId = fromRef.slice(0, lastDash);
-    const result = fromRef.slice(lastDash + 1);
-    const fromMatch = state.knockoutMatches.find((m) => m.id === fromMatchId);
-    if (!fromMatch) return null;
-
-    const teams = getKnockoutMatchTeams(fromMatchId);
-    const resultInfo = getMatchWinner(fromMatch);
-    if (!teams.home || !teams.away) return null;
-    if (!resultInfo) return null; // 前序比赛未结束或平局无法判断
-
-    if (result === "winner") {
-      return resultInfo.winner === "home" ? teams.home : teams.away;
-    } else {
-      return resultInfo.loser === "home" ? teams.home : teams.away;
-    }
-  };
-
+  const previousRound = match.round === "SF" ? "QF" : "SF";
   return {
-    home: resolveTeam(match.homeFrom),
-    away: resolveTeam(match.awayFrom)
+    home: resolveKnockoutTeam(match.homeFrom, seeds, previousRound),
+    away: resolveKnockoutTeam(match.awayFrom, seeds, previousRound)
   };
 }
 
-// 获取淘汰赛比赛的实际队伍（带缓存）
-function resolveKnockoutTeam(fromRef) {
-  const lastDash = fromRef.lastIndexOf("-");
-  const matchId = fromRef.slice(0, lastDash);
-  const result = fromRef.slice(lastDash + 1);
-  const teams = getKnockoutMatchTeams(matchId);
-  const match = state.knockoutMatches.find((m) => m.id === matchId);
-  const resultInfo = getMatchWinner(match);
-
-  if (!teams || !resultInfo) return null;
-  if (result === "winner") {
-    return resultInfo.winner === "home" ? teams.home : teams.away;
-  }
-  return resultInfo.loser === "home" ? teams.home : teams.away;
+function resolveKnockoutTeam(fromRef, seeds = qualifiedSeeds(), previousRound) {
+  const ref = /^(.*)-(winner|loser)$/.exec(fromRef || "");
+  if (!ref) return null;
+  const match = state.knockoutMatches.find(m => m.id === ref[1]);
+  if (!match || (previousRound && match.round !== previousRound)) return null;
+  const result = getMatchWinner(match);
+  if (!result) return null;
+  const teams = getKnockoutMatchTeams(match.id, seeds);
+  return teams.home && teams.away ? teams[result[ref[2]]] : null;
 }
 
 function setTextIfExists(selectorOrEl, text) {
   const el = typeof selectorOrEl === "string" ? document.querySelector(selectorOrEl) : selectorOrEl;
-  if (!el) return;
-  el.textContent = text;
+  if (el) el.textContent = text;
+}
+
+function knockoutSource(match, side) {
+  if (match[side + "Seed"]) return match[side + "Seed"];
+  return String(match[side + "From"] || "—").replace(/^\d{4}-/, "").replace(/-winner$/, "胜").replace(/-loser$/, "负");
 }
 
 function renderKnockout() {
-  const aStats = teamStats("A");
-  const bStats = teamStats("B");
-  const aDone = isGroupComplete("A");
-  const bDone = isGroupComplete("B");
-  const canFill = aDone && bDone;
-
-  const seedMap = {
-    "A1": aStats[0]?.team, "A2": aStats[1]?.team, "A3": aStats[2]?.team, "A4": aStats[3]?.team,
-    "B1": bStats[0]?.team, "B2": bStats[1]?.team, "B3": bStats[2]?.team, "B4": bStats[3]?.team
-  };
-
-  const formatScore = (match, teamType) => {
-    if (!match || !Array.isArray(match.score)) return "—";
-    const score = teamType === "home" ? match.score[0] : match.score[1];
-    let text = String(score);
-    if (Array.isArray(match.penalty)) {
-      const pScore = teamType === "home" ? match.penalty[0] : match.penalty[1];
-      text += `(${pScore})`;
-    }
-    return text;
-  };
-
-  const applyWinner = (rowId, teamType, match) => {
-    const row = document.querySelector(`#${rowId}`);
-    if (!row) return;
-    row.classList.remove("ko-winner");
-    if (match && Array.isArray(match.score)) {
-      const result = getMatchWinner(match);
-      if (result && result.winner === teamType) {
-        row.classList.add("ko-winner");
+  const seeds = qualifiedSeeds();
+  // Repaint every slot on season changes, even when the next season has no fixtures.
+  const defaults = ScheduleUtils.generateKnockoutBracket(state.currentSeason);
+  defaults.forEach(slot => {
+    const key = slot.id.replace(/^\d{4}-/, "");
+    const match = state.knockoutMatches.find(m => m.id === key || m.id === slot.id);
+    const rowId = key.toLowerCase();
+    const teams = match ? getKnockoutMatchTeams(match.id, seeds) : {};
+    const ready = !!(teams.home && teams.away);
+    const result = ready ? getMatchWinner(match) : null;
+    const card = document.querySelector(`#${rowId}-home`)?.closest(".match-card");
+    card?.classList.toggle("ko-ready", ready && !result);
+    card?.classList.toggle("ko-done", !!result);
+    ["home", "away"].forEach((side, index) => {
+      const row = document.querySelector(`#${rowId}-${side}`);
+      if (!row) return;
+      setTextIfExists(row.querySelector(".ko-seed"), knockoutSource(match || slot, side));
+      setTextIfExists(row.querySelector(".ko-team-name"), teams[side] || "待定");
+      let score = "—";
+      if (ready && ScheduleUtils.validScore(match.score)) {
+        score = String(match.score[index]);
+        if (match.score[0] === match.score[1] && ScheduleUtils.validScore(match.penalty)) {
+          score += `(${match.penalty[index]})`;
+        }
       }
+      setTextIfExists(row.querySelector(".ko-score"), score);
+      row.classList.toggle("ko-winner", result?.winner === side);
+    });
+    if (key === "Final" || key === "Third") {
+      setTextIfExists(key === "Final" ? "#teamChampion" : "#teamThirdPlace", result ? teams[result.winner] : "—");
     }
-  };
-
-  // --- QF 卡片 (built from schedule) ---
-  const qfOrder = state.knockoutSchedule.filter((m) => m.round === "QF");
-
-  // 辅助: 队伍名 fallback —— 前序比赛已就绪但无结果时显示"待定"
-  const teamFallback = (fromRef) => {
-    if (!fromRef) return "—";
-    const lastDash = fromRef.lastIndexOf("-");
-    const fromMatchId = fromRef.slice(0, lastDash);
-    const fromTeams = getKnockoutMatchTeams(fromMatchId);
-    if (!fromTeams.home || !fromTeams.away) return "—";
-    const fromMatch = state.knockoutMatches.find((m) => m.id === fromMatchId);
-    if (!fromMatch || !Array.isArray(fromMatch.score)) return "待定";
-    if (!getMatchWinner(fromMatch)) return "待定";
-    return "—";
-  };
-
-  // 辅助: 设置比赛卡片状态样式
-  const setCardState = (cardSelector, match, teams) => {
-    const card = typeof cardSelector === "string" ? document.querySelector(cardSelector) : cardSelector;
-    if (!card) return;
-    card.classList.remove("ko-ready", "ko-done");
-    if (!match || !Array.isArray(match.score)) {
-      if (teams.home && teams.away) card.classList.add("ko-ready");
-    } else {
-      card.classList.add("ko-done");
-    }
-  };
-
-  const qfConfigs = qfOrder.map((m, i) => ({
-    id: m.id,
-    homeSeed: m.homeSeed,
-    awaySeed: m.awaySeed,
-    homeRow: `qf${i + 1}-home`,
-    awayRow: `qf${i + 1}-away`,
-    seedHomeEl: `#seedQF${i + 1}Home`,
-    seedAwayEl: `#seedQF${i + 1}Away`,
-    cardSelector: `.qf${i + 1}`
-  }));
-
-  qfConfigs.forEach(({ id, homeSeed, awaySeed, homeRow, awayRow, seedHomeEl, seedAwayEl, cardSelector }) => {
-    const match = state.knockoutMatches.find((m) => m.id === id);
-    const homeTeam = seedMap[homeSeed];
-    const awayTeam = seedMap[awaySeed];
-
-    const homeNameEl = document.querySelector(`#${homeRow} .ko-team-name`);
-    const awayNameEl = document.querySelector(`#${awayRow} .ko-team-name`);
-    if (homeNameEl) homeNameEl.textContent = canFill && homeTeam ? homeTeam : (homeTeam || homeSeed);
-    if (awayNameEl) awayNameEl.textContent = canFill && awayTeam ? awayTeam : (awayTeam || awaySeed);
-
-    const homeScoreEl = document.querySelector(`#${homeRow} .ko-score`);
-    const awayScoreEl = document.querySelector(`#${awayRow} .ko-score`);
-    if (homeScoreEl) homeScoreEl.textContent = match && Array.isArray(match.score) ? formatScore(match, "home") : "—";
-    if (awayScoreEl) awayScoreEl.textContent = match && Array.isArray(match.score) ? formatScore(match, "away") : "—";
-
-    applyWinner(homeRow, "home", match);
-    applyWinner(awayRow, "away", match);
-    setCardState(cardSelector, match, { home: homeTeam, away: awayTeam });
   });
-
-  // --- SF 卡片 (built from schedule) ---
-  const sfOrder = state.knockoutSchedule.filter((m) => m.round === "SF");
-  const sfConfigs = sfOrder.map((m, i) => ({
-    id: m.id,
-    homeRow: `sf${i + 1}-home`,
-    awayRow: `sf${i + 1}-away`,
-    seedHomeEl: `#seedSF${i + 1}Home`,
-    seedAwayEl: `#seedSF${i + 1}Away`,
-    cardSelector: `.sf${i + 1}`
-  }));
-
-  sfConfigs.forEach(({ id, homeRow, awayRow, seedHomeEl, seedAwayEl, cardSelector }) => {
-    const match = state.knockoutMatches.find((m) => m.id === id);
-    const teams = getKnockoutMatchTeams(id);
-
-    const homeNameEl = document.querySelector(`#${homeRow} .ko-team-name`);
-    const awayNameEl = document.querySelector(`#${awayRow} .ko-team-name`);
-    if (homeNameEl) homeNameEl.textContent = teams.home || teamFallback(match?.homeFrom);
-    if (awayNameEl) awayNameEl.textContent = teams.away || teamFallback(match?.awayFrom);
-    const homeSeedEl = document.querySelector(seedHomeEl);
-    const awaySeedEl = document.querySelector(seedAwayEl);
-    if (homeSeedEl && teams.home) homeSeedEl.textContent = teams.home;
-    if (awaySeedEl && teams.away) awaySeedEl.textContent = teams.away;
-
-    const homeScoreEl = document.querySelector(`#${homeRow} .ko-score`);
-    const awayScoreEl = document.querySelector(`#${awayRow} .ko-score`);
-    if (homeScoreEl) homeScoreEl.textContent = match && Array.isArray(match.score) ? formatScore(match, "home") : "—";
-    if (awayScoreEl) awayScoreEl.textContent = match && Array.isArray(match.score) ? formatScore(match, "away") : "—";
-
-    applyWinner(homeRow, "home", match);
-    applyWinner(awayRow, "away", match);
-    setCardState(cardSelector, match, teams);
-  });
-
-  // --- 季军赛 ---
-  const thirdId = state.knockoutSchedule.find((m) => m.round === "Third")?.id || "Third";
-  const thirdMatch = state.knockoutMatches.find((m) => m.id === thirdId);
-  const thirdTeams = getKnockoutMatchTeams(thirdId);
-  ["third-home", "third-away"].forEach((rowId, i) => {
-    const isHome = i === 0;
-    const team = isHome ? thirdTeams.home : thirdTeams.away;
-    const nameEl = document.querySelector(`#${rowId} .ko-team-name`);
-    if (nameEl) nameEl.textContent = team || teamFallback(thirdMatch?.[isHome ? "homeFrom" : "awayFrom"]);
-    const seedEl = document.querySelector(isHome ? "#seedThirdHome" : "#seedThirdAway");
-    if (seedEl && team) seedEl.textContent = team;
-    const scoreEl = document.querySelector(`#${rowId} .ko-score`);
-    if (scoreEl) scoreEl.textContent = thirdMatch && Array.isArray(thirdMatch.score) ? formatScore(thirdMatch, isHome ? "home" : "away") : "—";
-    applyWinner(rowId, isHome ? "home" : "away", thirdMatch);
-  });
-  const thirdPlaceEl = document.querySelector("#teamThirdPlace");
-  if (thirdPlaceEl) {
-    if (thirdMatch) {
-      const result = getMatchWinner(thirdMatch);
-      thirdPlaceEl.textContent = result ? (result.winner === "home" ? thirdTeams.home : thirdTeams.away) || "—" : "—";
-    } else {
-      thirdPlaceEl.textContent = "—";
-    }
-  }
-  setCardState(".match-third", thirdMatch, thirdTeams);
-
-  // --- 决赛 ---
-  const finalId = state.knockoutSchedule.find((m) => m.round === "Final")?.id || "Final";
-  const finalMatch = state.knockoutMatches.find((m) => m.id === finalId);
-  const finalTeams = getKnockoutMatchTeams(finalId);
-  ["final-home", "final-away"].forEach((rowId, i) => {
-    const isHome = i === 0;
-    const team = isHome ? finalTeams.home : finalTeams.away;
-    const nameEl = document.querySelector(`#${rowId} .ko-team-name`);
-    if (nameEl) nameEl.textContent = team || teamFallback(finalMatch?.[isHome ? "homeFrom" : "awayFrom"]);
-    const seedEl = document.querySelector(isHome ? "#seedFinalHome" : "#seedFinalAway");
-    if (seedEl && team) seedEl.textContent = team;
-    const scoreEl = document.querySelector(`#${rowId} .ko-score`);
-    if (scoreEl) scoreEl.textContent = finalMatch && Array.isArray(finalMatch.score) ? formatScore(finalMatch, isHome ? "home" : "away") : "—";
-    applyWinner(rowId, isHome ? "home" : "away", finalMatch);
-  });
-  const championEl = document.querySelector("#teamChampion");
-  if (championEl) {
-    if (finalMatch) {
-      const result = getMatchWinner(finalMatch);
-      championEl.textContent = result ? (result.winner === "home" ? finalTeams.home : finalTeams.away) || "—" : "—";
-    } else {
-      championEl.textContent = "—";
-    }
-  }
-  setCardState("#knockoutFinalCard", finalMatch, finalTeams);
 }
 
 function drawKnockoutArrows() {
@@ -675,29 +578,62 @@ function drawKnockoutArrows() {
   mkPath(sf2, finalCard);
 }
 
+let knockoutArrowFrame = null;
+function scheduleKnockoutArrowDraw() {
+  if (knockoutArrowFrame !== null) return;
+  knockoutArrowFrame = window.requestAnimationFrame(() => {
+    knockoutArrowFrame = null;
+    drawKnockoutArrows();
+  });
+}
+
+function matchDateEditor(match, knockout = false) {
+  if (!state.canEdit || state.isMediaOnly) return match.date ? DomUtils.escapeHtml(formatDate(match.date)) : "日期待定";
+  const prefix = knockout ? "ko-" : "";
+  const id = DomUtils.escapeHtml(match.id);
+  const year = DomUtils.escapeHtml(state.currentSeason);
+  return `<div class="match-date-editor">
+    <input type="date" class="match-date-input" id="${prefix}date-${id}" aria-label="比赛日期" min="${year}-01-01" max="${year}-12-31" value="${DomUtils.escapeHtml(match.date || "")}" />
+    <button type="button" class="secondary" data-action="save-${prefix}date" data-id="${id}">改期</button>
+  </div>`;
+}
+
+function scoreInputs(match, disabled, knockout = false) {
+  const prefix = knockout ? "ko-" : "";
+  const id = DomUtils.escapeHtml(match.id);
+  function pair(score, penalty) {
+    return ["home", "away"].map((side, index) => {
+      const label = (index ? "客队" : "主队") + (penalty ? "点球" : "比分");
+      return `<input class="score-box${penalty ? " ko-penalty" : ""}" type="number" min="0" step="1" inputmode="numeric"
+        id="${prefix}${penalty ? "pen-" : ""}${side}-${id}" aria-label="${label}" placeholder="${penalty ? "点球" : "—"}"
+        value="${ScheduleUtils.validScore(score) ? score[index] : ""}" ${disabled ? "disabled" : ""} />`;
+    }).join("");
+  }
+  return pair(match.score, false) + (knockout ? pair(match.penalty, true) : "");
+}
+
 function renderMatches() {
   const container = document.querySelector("#matchInputList");
   const rows = [...state.matches].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
-  container.innerHTML = rows.map((m) => {
-    const played = Array.isArray(m.score);
-    const ops = state.canEdit
-      ? `<button data-action="save-match" data-id="${m.id}">保存</button>
-         <button class="secondary" data-action="clear-match" data-id="${m.id}">清除</button>`
-      : `<span>只读</span>`;
+  const editable = state.canEdit && !state.isMediaOnly;
+  const locked = state.knockoutMatches.some(m => Array.isArray(m.score));
+  container.innerHTML = rows.map(m => {
+    const played = ScheduleUtils.validScore(m.score);
+    const id = DomUtils.escapeHtml(m.id);
+    const ops = editable && !locked
+      ? `<button data-action="save-match" data-id="${id}">保存</button>
+         <button class="secondary" data-action="clear-match" data-id="${id}" ${played ? "" : "disabled"}>清除</button>`
+      : `<span>${locked ? "淘汰赛已开始" : "只读"}</span>`;
     return `<div class="match-row">
-      <div>${formatDate(m.date)}</div><div>第${m.round}轮 ${m.group}组</div><div>${m.home} vs ${m.away}</div>
-      <input class="score-box" type="number" min="0" id="home-${m.id}" value="${played ? m.score[0] : ""}" ${state.canEdit ? "" : "disabled"} />
-      <input class="score-box" type="number" min="0" id="away-${m.id}" value="${played ? m.score[1] : ""}" ${state.canEdit ? "" : "disabled"} />
+      ${matchDateEditor(m)}<div>第${Number(m.round) || 0}轮 ${DomUtils.escapeHtml(m.group)}组</div><div>${DomUtils.escapeHtml(m.home)} vs ${DomUtils.escapeHtml(m.away)}</div>
+      ${scoreInputs(m, !editable || locked)}
       <div>${ops} <span class="${played ? "tag-played" : "tag-pending"}">${played ? "已录入" : "未开赛"}</span></div>
     </div>`;
   }).join("");
 }
 
 function renderUpcoming() {
-  const tbody = document.querySelector("#upcomingTable tbody");
-  tbody.innerHTML = state.matches.filter((m) => !Array.isArray(m.score))
-    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
-    .map((m) => `<tr><td>${formatDate(m.date)}</td><td>第${m.round}轮</td><td>${m.group}组</td><td>${m.home} vs ${m.away}</td></tr>`).join("");
+  MatchCentre.render();
 }
 
 function renderMatchMedia() {
@@ -706,10 +642,8 @@ function renderMatchMedia() {
   const dateFilter = document.querySelector("#mediaDateFilter");
   if (!gallery) return;
 
-  if (!dateFilter.value) dateFilter.value = new Date().toISOString().slice(0, 10);
   const filterDate = dateFilter.value;
-
-  const filtered = state.matchMedia.filter((m) => m.media_date === filterDate);
+  const filtered = state.matchMedia.filter(m => !filterDate || m.media_date === filterDate);
   if (filtered.length === 0) {
     emptyHint.style.display = "block";
     gallery.innerHTML = "";
@@ -717,18 +651,21 @@ function renderMatchMedia() {
     emptyHint.style.display = "none";
   }
   gallery.innerHTML = filtered.map((m) => {
+    const publicUrl = DomUtils.escapeHtml(m.public_url);
+    const description = DomUtils.escapeHtml(m.description || "");
+    const id = DomUtils.escapeHtml(m.id);
     const mediaEl = m.media_type === "video"
-      ? `<video src="${m.public_url}" preload="metadata" controls></video>`
-      : `<img src="${m.public_url}" alt="${m.description || ""}" loading="lazy" />`;
-    const desc = m.description ? `<span class="media-card-desc">${m.description}</span>` : "";
+      ? `<video src="${publicUrl}" preload="metadata" controls></video>`
+      : `<img src="${publicUrl}" alt="${description}" loading="lazy" />`;
+    const desc = m.description ? `<span class="media-card-desc">${description}</span>` : "";
     const delBtn = state.canEdit
-      ? `<button class="media-delete-btn" data-action="delete-media" data-id="${m.id}">删除</button>`
+      ? `<button class="media-delete-btn" data-action="delete-media" data-id="${id}">删除</button>`
       : "";
-    return `<div class="media-card" data-media-id="${m.id}">
+    return `<div class="media-card" data-media-id="${id}">
       ${mediaEl}
       <div class="media-card-body">
         ${desc}
-        <span class="media-card-date">${m.media_date}</span>
+        <span class="media-card-date">${DomUtils.escapeHtml(m.media_date)}</span>
         ${delBtn}
       </div>
     </div>`;
@@ -834,60 +771,38 @@ async function deleteMatchMedia(mediaId) {
   renderMatchMedia();
 }
 
-async function loadMatchMediaCloud() {
-  if (state.mode !== "cloud" || !state.supabase) return;
-  const { data, error } = await state.supabase
-    .from("match_media")
-    .select("*")
-    .eq("season", state.currentSeason)
-    .order("created_at", { ascending: false });
-  if (error) { console.warn("loadMatchMediaCloud:", error); return; }
-  state.matchMedia = data.map((r) => ({
-    id: r.id,
-    season: r.season,
-    media_date: r.media_date,
-    media_type: r.media_type,
-    storage_path: r.storage_path,
-    public_url: r.public_url,
-    description: r.description
-  }));
+async function loadMatchMediaCloud(signal, season = state.currentSeason) {
+  let query = state.supabase.from("match_media").select("*")
+    .eq("season", season).order("created_at", { ascending: false });
+  if (signal) query = query.abortSignal(signal);
+  const { data, error } = await query;
+  // Media is optional. An unavailable gallery must not hide the scoreboard.
+  if (error) return [];
+  return data || [];
 }
 
 function renderKnockoutInputs() {
   const container = document.querySelector("#knockoutInputList");
-  const roundOrder = ["QF", "SF", "Third", "Final"];
-  const roundLabels = { QF: "8进4", SF: "4进2", Third: "季军赛", Final: "决赛" };
-  const roundDates = { QF: "5月11-15日", SF: "5月18/20日", Third: "5月27日", Final: "5月29日" };
-  const matchDateMap = {
-    QF1: "5月11日", QF2: "5月12日", QF3: "5月13日", QF4: "5月14日",
-    SF1: "5月18日", SF2: "5月20日", Third: "5月27日", Final: "5月29日"
-  };
-  const aStats = teamStats("A");
-  const bStats = teamStats("B");
-  const seedMap = {
-    "A1": aStats[0]?.team, "A2": aStats[1]?.team, "A3": aStats[2]?.team, "A4": aStats[3]?.team,
-    "B1": bStats[0]?.team, "B2": bStats[1]?.team, "B3": bStats[2]?.team, "B4": bStats[3]?.team
-  };
-  const sorted = [...state.knockoutMatches].sort((a, b) => roundOrder.indexOf(a.round) - roundOrder.indexOf(b.round));
-  container.innerHTML = sorted.map((m) => {
-    const label = roundLabels[m.round] || m.round;
-    const dateLabel = matchDateMap[m.id] || roundDates[m.round] || "";
-    const hasScore = Array.isArray(m.score);
-    // 显示队伍名（从种子队映射）
-    const homeTeam = m.homeSeed ? (seedMap[m.homeSeed] || m.homeSeed) : (m.homeFrom ? m.homeFrom.replace("-", " ") : "—");
-    const awayTeam = m.awaySeed ? (seedMap[m.awaySeed] || m.awaySeed) : (m.awayFrom ? m.awayFrom.replace("-", " ") : "—");
-    const ops = state.canEdit
-      ? `<button data-action="save-ko" data-id="${m.id}">保存</button>
-         <button class="secondary" data-action="clear-ko" data-id="${m.id}">清除</button>`
-      : `<span>只读</span>`;
+  const rounds = ["QF", "SF", "Third", "Final"];
+  const labels = { QF: "八强赛", SF: "半决赛", Third: "季军赛", Final: "决赛" };
+  const seeds = qualifiedSeeds();
+  const editable = state.canEdit && !state.isMediaOnly;
+  const sorted = [...state.knockoutMatches].sort((a, b) => rounds.indexOf(a.round) - rounds.indexOf(b.round));
+  container.innerHTML = sorted.map(m => {
+    const { home, away } = getKnockoutMatchTeams(m.id, seeds);
+    const ready = !!(home && away);
+    const played = ScheduleUtils.validScore(m.score);
+    const id = DomUtils.escapeHtml(m.id);
+    const ops = editable
+      ? `<button data-action="save-ko" data-id="${id}" ${ready ? "" : "disabled"}>保存</button>
+         <button class="secondary" data-action="clear-ko" data-id="${id}" ${played ? "" : "disabled"}>清除</button>`
+      : "<span>只读</span>";
+    const status = !ready ? "对阵待定" : played ? "已录入" : "未开赛";
     return `<div class="match-row ko-input-row">
-      <div class="ko-label">${label}<br/><span class="ko-date">${dateLabel}</span></div>
-      <div class="ko-teams"><span>${homeTeam}</span><span class="vs">vs</span><span>${awayTeam}</span></div>
-      <input class="score-box" type="number" min="0" id="ko-home-${m.id}" value="${hasScore ? m.score[0] : ""}" ${state.canEdit ? "" : "disabled"} />
-      <input class="score-box" type="number" min="0" id="ko-away-${m.id}" value="${hasScore ? m.score[1] : ""}" ${state.canEdit ? "" : "disabled"} />
-      <input class="score-box ko-penalty" type="number" min="0" id="ko-pen-home-${m.id}" value="${Array.isArray(m.penalty) ? m.penalty[0] : ""}" ${state.canEdit ? "" : "disabled"} placeholder="点球" />
-      <input class="score-box ko-penalty" type="number" min="0" id="ko-pen-away-${m.id}" value="${Array.isArray(m.penalty) ? m.penalty[1] : ""}" ${state.canEdit ? "" : "disabled"} placeholder="点球" />
-      <div>${ops} <span class="${hasScore ? "tag-played" : "tag-pending"}">${hasScore ? "已录入" : "未开赛"}</span></div>
+      <div class="ko-label">${labels[m.round] || "淘汰赛"} · ${DomUtils.escapeHtml(m.id.replace(/^\d{4}-/, ""))}${matchDateEditor(m, true)}</div>
+      <div class="ko-teams"><span>${DomUtils.escapeHtml(home || knockoutSource(m, "home"))}</span><span class="vs">vs</span><span>${DomUtils.escapeHtml(away || knockoutSource(m, "away"))}</span></div>
+      ${scoreInputs(m, !editable || !ready, true)}
+      <div>${ops} <span class="${played ? "tag-played" : "tag-pending"}">${status}</span></div>
     </div>`;
   }).join("");
 }
@@ -896,8 +811,8 @@ function renderScorers() {
   const tbody = document.querySelector("#scorersTable tbody");
   const sorted = [...state.scorers].sort((a, b) => b.goals - a.goals || a.team.localeCompare(b.team, "zh-CN") || a.player.localeCompare(b.player, "zh-CN"));
   tbody.innerHTML = sorted.map((s, i) => `<tr>
-    <td>${i + 1}</td><td>${s.player}</td><td>${s.team}</td><td>${s.goals}</td>
-    <td>${state.canEdit ? `<button class="danger" data-action="remove-scorer" data-id="${s.id}">删除</button>` : "-"}</td>
+    <td>${i + 1}</td><td>${DomUtils.escapeHtml(s.player)}</td><td>${DomUtils.escapeHtml(s.team)}</td><td>${Number(s.goals) || 0}</td>
+    <td>${state.canEdit ? `<button class="danger" data-action="remove-scorer" data-id="${DomUtils.escapeHtml(s.id)}">删除</button>` : "-"}</td>
   </tr>`).join("");
 }
 
@@ -914,27 +829,32 @@ function renderCards() {
       statusText = c.yellow + c.red || "-";
     } else {
       // 2027+: suspension tracking
-      if (c.red >= 1) {
-        statusText = `🔴 红牌停赛${c.red}场`;
+      const remaining = pendingReds(c);
+      if (remaining) {
+        statusText = "红牌停赛 " + remaining + " 场";
         rowClass = "row-suspended";
       } else if (c.suspended) {
-        statusText = "⚠️ 停赛中（黄牌累计）";
+        statusText = "累计黄牌停赛";
         rowClass = "row-suspended";
       } else if (c.yellow >= threshold) {
         statusText = "⚠️ 已达阈值（下场停赛）";
         rowClass = "row-warning";
       } else if (c.yellow === threshold - 1) {
-        statusText = `⚠️ ${c.yellow}黄 接近停赛`;
+        statusText = "差 1 黄停赛";
         rowClass = "row-warning";
       } else {
         statusText = "-";
       }
     }
     return `<tr class="${rowClass}">
-      <td>${i + 1}</td><td>${c.player}</td><td>${c.team}</td><td>${c.yellow}</td><td>${c.red}</td><td>${statusText}</td>
-      <td>${state.canEdit ? `<button class="danger" data-action="remove-card" data-id="${c.id}">删除</button>` : "-"}</td>
+      <td>${i + 1}</td><td>${DomUtils.escapeHtml(c.player)}</td><td>${DomUtils.escapeHtml(c.team)}</td><td>${Number(c.yellow) || 0}</td><td>${Number(c.red) || 0}</td><td>${DomUtils.escapeHtml(statusText)}</td>
+      <td>${state.canEdit ? `<button class="danger" data-action="remove-card" data-id="${DomUtils.escapeHtml(c.id)}">删除</button>` : "-"}</td>
     </tr>`;
   }).join("");
+}
+
+function pendingReds(card) {
+  return Math.max(0, card.red - (state.cardRules?.servedReds?.[card.id] || 0));
 }
 
 // Auto-update suspension flags based on yellow count vs threshold
@@ -943,9 +863,7 @@ function autoUpdateSuspensions() {
   if (state.currentSeason === "2026") return;
   const threshold = state.cardRules?.yellowThreshold || 2;
   state.cards.forEach((c) => {
-    if (c.yellow >= threshold && !c.suspended) {
-      c.suspended = true;
-    }
+    c.suspended = c.yellow >= threshold;
   });
 }
 
@@ -956,7 +874,13 @@ function clearSuspensionsForTeams(homeTeam, awayTeam) {
   const threshold = state.cardRules?.yellowThreshold || 2;
   let changed = false;
   state.cards.forEach((c) => {
-    if (c.suspended && (c.team === homeTeam || c.team === awayTeam)) {
+    if (c.team !== homeTeam && c.team !== awayTeam) return;
+    if (pendingReds(c)) {
+      const served = state.cardRules.servedReds ||= {};
+      served[c.id] = (served[c.id] || 0) + 1;
+      changed = true;
+    }
+    if (c.suspended) {
       c.suspended = false;
       c.yellow = Math.max(0, c.yellow - threshold);
       changed = true;
@@ -967,7 +891,7 @@ function clearSuspensionsForTeams(homeTeam, awayTeam) {
 
 function populateTeamSelects() {
   const allTeams = [...state.groupATeams, ...state.groupBTeams];
-  const options = `<option value="">选择队伍</option>${allTeams.map((t) => `<option value="${t}">${t}</option>`).join("")}`;
+  const options = `<option value="">选择队伍</option>${allTeams.map((t) => `<option value="${DomUtils.escapeHtml(t)}">${DomUtils.escapeHtml(t)}</option>`).join("")}`;
   document.querySelector("#playerTeam").innerHTML = options;
   document.querySelector("#cardPlayerTeam").innerHTML = options;
   const qs = document.querySelector("#quickDeleteScorerTeam");
@@ -980,7 +904,7 @@ function renderSeasonSelector() {
   const sel = document.querySelector("#seasonSelector");
   if (!sel) return;
   const seasons = getKnownSeasons();
-  sel.innerHTML = seasons.map((s) => `<option value="${s}" ${s === state.currentSeason ? "selected" : ""}>${s} 赛季</option>`).join("");
+  sel.innerHTML = seasons.map((s) => `<option value="${DomUtils.escapeHtml(s)}" ${s === state.currentSeason ? "selected" : ""}>${DomUtils.escapeHtml(s)} 赛季</option>`).join("");
 }
 
 function renderAll() {
@@ -1010,10 +934,10 @@ function renderAdminUsers() {
     const isSelf = u.email === state.currentUserEmail;
     const action = u.is_active ? "禁用" : "启用";
     return `<tr>
-      <td>${u.email}</td>
-      <td>${roleLabel[u.role] || u.role || "管理员"}</td>
+      <td>${DomUtils.escapeHtml(u.email)}</td>
+      <td>${DomUtils.escapeHtml(roleLabel[u.role] || u.role || "管理员")}</td>
       <td>${u.is_active ? "启用" : "禁用"}</td>
-      <td><button data-action="toggle-admin" data-email="${u.email}" ${isSelf || !state.canManageAdmins ? "disabled" : ""}>${action}</button></td>
+      <td><button data-action="toggle-admin" data-email="${DomUtils.escapeHtml(u.email)}" ${isSelf || !state.canManageAdmins ? "disabled" : ""}>${action}</button></td>
     </tr>`;
   }).join("");
 }
@@ -1028,152 +952,58 @@ function bindIfExists(selector, eventName, handler) {
 }
 
 async function saveCloudAll() {
-  if (state.mode !== "cloud" || !state.canEdit) return;
+  if (state.mode === "local") return;
+  if (state.mode !== "cloud" || !state.canEdit || state.isMediaOnly || state.seasonLoading ||
+      state.currentSeason !== cloudBaseline?.season || !cloudBaseline.tables.players) {
+    throw new Error("赛季数据未完整加载，不能保存，请刷新后重试。");
+  }
+  if (state.cloudSaving) throw new Error("上一笔操作尚未完成，请稍后再试。");
   normalizeState();
-  const s = state.supabase;
-  const season = state.currentSeason;
-  const matchRows = state.matches.map((m) => ({
-    id: m.id, match_date: m.date, round_no: m.round, group_code: m.group, home_team: m.home, away_team: m.away,
-    home_score: Array.isArray(m.score) ? m.score[0] : null, away_score: Array.isArray(m.score) ? m.score[1] : null,
-    season
-  }));
-  const scorerRows = state.scorers.map((x) => ({ id: x.id, player_name: x.player, team_name: x.team, goals: x.goals, season }));
-  const cardRows = state.cards.map((x) => ({ id: x.id, player_name: x.player, team_name: x.team, yellow_cards: x.yellow, red_cards: x.red, season }));
-  const knockoutRows = state.knockoutMatches.map((m) => ({
-    id: m.id, round: m.round,
-    home_seed: m.homeSeed || null, away_seed: m.awaySeed || null,
-    home_from: m.homeFrom || null, away_from: m.awayFrom || null,
-    home_team: null, away_team: null,
-    home_score: Array.isArray(m.score) ? m.score[0] : null,
-    away_score: Array.isArray(m.score) ? m.score[1] : null,
-    penalty: Array.isArray(m.penalty) ? m.penalty : null,
-    season
-  }));
-  const playerRows = state.players.map((p) => ({ id: p.id, player_name: p.player_name, jersey_number: p.jersey_number, team_name: p.team_name, season }));
-
-  const mUpsert = await s.from("matches").upsert(matchRows);
-  if (mUpsert.error) throw mUpsert.error;
-
-  const sDelete = await s.from("scorers").delete().eq("season", season).not("id", "is", null);
-  if (sDelete.error) throw sDelete.error;
-  if (scorerRows.length > 0) {
-    const sInsert = await s.from("scorers").insert(scorerRows);
-    if (sInsert.error) throw sInsert.error;
-  }
-
-  const cDelete = await s.from("cards").delete().eq("season", season).not("id", "is", null);
-  if (cDelete.error) throw cDelete.error;
-  if (cardRows.length > 0) {
-    const cInsert = await s.from("cards").insert(cardRows);
-    if (cInsert.error) throw cInsert.error;
-  }
-
-  const kUpsert = await s.from("knockout_matches").upsert(knockoutRows);
-  if (kUpsert.error) throw kUpsert.error;
-
-  const pDelete = await s.from("players").delete().eq("season", season).not("id", "is", null);
-  if (pDelete.error) throw pDelete.error;
-  if (playerRows.length > 0) {
-    const pInsert = await s.from("players").insert(playerRows);
-    if (pInsert.error) throw pInsert.error;
-  }
-
-  // Save season config
-  const cfgUpsert = await s.from("season_config").upsert({
-    season,
-    group_a_teams: state.groupATeams,
-    group_b_teams: state.groupBTeams,
-    updated_at: new Date().toISOString()
-  });
-  if (cfgUpsert.error) throw cfgUpsert.error;
+  const snapshot = CloudSync.buildSeasonSnapshot(state);
+  state.cloudSaving = true;
+  try {
+    await CloudSync.saveSeasonSnapshot(state.supabase, snapshot, cloudBaseline);
+    cloudBaseline = snapshot;
+  } catch (error) {
+    // Multi-table operations may have only partially succeeded. Require a fresh
+    // read instead of letting the next edit overwrite the other tables.
+    cloudBaseline = null;
+    throw error;
+  } finally { state.cloudSaving = false; }
 }
 
-async function loadCloudData() {
-  const s = state.supabase;
+async function loadCloudData(signal) {
+  const request = seasonRequest;
   const season = state.currentSeason;
-  const [mRes, sRes, cRes, kRes, pRes, cfgRes] = await Promise.all([
-    s.from("matches").select("*").eq("season", season),
-    s.from("scorers").select("*").eq("season", season),
-    s.from("cards").select("*").eq("season", season),
-    s.from("knockout_matches").select("*").eq("season", season),
-    s.from("players").select("*").eq("season", season),
-    s.from("season_config").select("*").eq("season", season).maybeSingle()
+  const withPlayers = ["owner", "admin"].includes(state.adminRole);
+  const [snapshot, media] = await Promise.all([
+    CloudSync.readSeasonSnapshot(state.supabase, season, signal, withPlayers),
+    loadMatchMediaCloud(signal, season)
   ]);
-  if (mRes.error || sRes.error || cRes.error) throw new Error("云端表读取失败，请先执行 SQL 建表");
-
-  // Load season config if available
-  if (cfgRes.data) {
-    state.groupATeams = cfgRes.data.group_a_teams || [];
-    state.groupBTeams = cfgRes.data.group_b_teams || [];
-    if (cfgRes.data.card_rules) state.cardRules = cfgRes.data.card_rules;
-  }
-
-  // If this is a fresh season with no config, use defaults for 2026
-  if (season === "2026" && state.groupATeams.length === 0) {
-    state.groupATeams = [...CONFIG.groups.A];
-    state.groupBTeams = [...CONFIG.groups.B];
-    state.matchSchedule = CONFIG.matches.map((m) => ({ ...m }));
-    state.knockoutSchedule = CONFIG.knockoutMatches.map((m) => ({ ...m }));
-  } else if (state.groupATeams.length > 0 && state.matchSchedule.length === 0) {
-    // Rebuild schedule from stored team config if schedule is empty
-    const cfg = ScheduleUtils.generateSeasonConfig([...state.groupATeams, ...state.groupBTeams], season);
-    state.matchSchedule = cfg.matches;
-    state.knockoutSchedule = cfg.knockoutMatches;
-  }
-
-  if (mRes.data.length > 0) {
-    const cloudMap = Object.fromEntries(mRes.data.map((r) => [r.id, r]));
-    state.matches = state.matchSchedule.map((base) => {
-      const r = cloudMap[base.id];
-      if (!r) return { ...base };
-      return {
-        id: r.id,
-        date: r.match_date || base.date,
-        round: r.round_no ?? base.round,
-        group: r.group_code || base.group,
-        home: r.home_team || base.home,
-        away: r.away_team || base.away,
-        score: r.home_score == null || r.away_score == null ? null : [r.home_score, r.away_score]
-      };
-    });
-  } else {
-    state.matches = state.matchSchedule.map((m) => ({ ...m }));
-  }
-  if (sRes.data.length > 0) state.scorers = sRes.data.map((r) => ({ id: r.id, player: r.player_name, team: r.team_name, goals: r.goals }));
-  if (cRes.data.length > 0) state.cards = cRes.data.map((r) => ({ id: r.id, player: r.player_name, team: r.team_name, yellow: r.yellow_cards, red: r.red_cards }));
-  autoUpdateSuspensions();
-  if (pRes.data && pRes.data.length > 0) state.players = pRes.data.map((r) => ({ id: r.id, player_name: r.player_name, jersey_number: r.jersey_number, team_name: r.team_name }));
-  if (kRes.data.length > 0) {
-    const cloudKOMap = Object.fromEntries(kRes.data.map((r) => [r.id, r]));
-    state.knockoutMatches = state.knockoutSchedule.map((base) => {
-      const r = cloudKOMap[base.id];
-      if (!r) return { ...base };
-      return {
-        id: r.id,
-        round: r.round || base.round,
-        homeSeed: r.home_seed || base.homeSeed,
-        awaySeed: r.away_seed || base.awaySeed,
-        homeFrom: r.home_from || base.homeFrom,
-        awayFrom: r.away_from || base.awayFrom,
-        score: (r.home_score == null || r.away_score == null) ? null : [r.home_score, r.away_score],
-        penalty: Array.isArray(r.penalty) ? r.penalty : null
-      };
-    });
-  } else {
-    state.knockoutMatches = state.knockoutSchedule.map((m) => ({ ...m }));
-  }
-  await loadMatchMediaCloud();
+  if (request !== seasonRequest || season !== state.currentSeason) return false;
+  if (signal?.aborted) throw new Error("读取赛季超时");
+  const data = CloudSync.seasonData(snapshot, season === "2026" ? CONFIG.knockoutMatches : []);
+  // Never use the static sample as a writeable baseline for a blank cloud.
+  const noHistory = season === "2026" && !data.matches.length && !data.knockoutMatches.length &&
+    !data.scorers.length && !data.cards.length && !data.players.length;
+  Object.assign(state, data, { matchMedia: media, lastNoticeHash: data.cardRules.lastNoticeHash || "",
+    syncStatus: noHistory ? "云端暂无该赛季比赛记录" : "" });
+  cloudBaseline = withPlayers ? snapshot : null;
   normalizeState();
+  saveLocal();
+  return true;
 }
 
-async function loadAdminUsers() {
+async function loadAdminUsers(signal) {
   if (state.mode !== "cloud" || !state.supabase) {
     state.adminUsers = [];
     return;
   }
-  const { data, error } = await state.supabase
+  let query = state.supabase
     .from("admin_users")
     .select("email,is_active,role");
+  if (signal) query = query.abortSignal(signal);
+  const { data, error } = await query;
   if (error) throw error;
   state.adminUsers = data || [];
 }
@@ -1306,6 +1136,7 @@ function parseNotice(raw) {
 }
 
 function mustAdmin() {
+  if (state.seasonLoading || state.cloudSaving || state.mode === "offline") return false;
   if (state.canEdit && !state.isMediaOnly) return true;
   if (state.isMediaOnly) alert("当前是媒体编辑模式，无法进行此操作。");
   else alert("当前是只读模式，请先用管理员账号登录。");
@@ -1313,6 +1144,7 @@ function mustAdmin() {
 }
 
 function mustMediaEditor() {
+  if (state.seasonLoading || state.cloudSaving || state.mode === "offline") return false;
   if (state.canEdit) return true;
   alert("当前是只读模式，请先用管理员账号登录。");
   return false;
@@ -1320,11 +1152,16 @@ function mustMediaEditor() {
 
 async function persistChanges(errorPrefix = "保存失败") {
   try {
-    saveLocal();
     await saveCloudAll();
+    saveLocal();
     renderAll();
     return true;
   } catch (error) {
+    if (state.mode === "cloud" && !cloudBaseline && !state.seasonLoading) {
+      useOfflineSeason();
+      state.syncStatus = "写入未确认 · 只读，请刷新后核对云端数据";
+      renderAll();
+    }
     alert(`${errorPrefix}：${error.message}`);
     return false;
   }
@@ -1339,9 +1176,10 @@ async function exportStandingsImage() {
   const groupTables = ["A", "B"].map((g) => {
     const stats = teamStats(g);
     const rows = stats.map((r, i) => {
-      const cls = i < 4 ? "font-weight:700;" : "";
-      return `<tr><td style="text-align:center;padding:6px 14px;border:1px solid #d1d5db;${cls}">${i + 1}</td>
-        <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${cls}">${r.team}</td>
+      const pending = r.pendingTie && isGroupComplete(g);
+      const cls = i < 4 && !pending ? "font-weight:700;" : "";
+      return `<tr><td style="text-align:center;padding:6px 14px;border:1px solid #d1d5db;${cls}">${pending ? "待定" : r.played ? i + 1 : "–"}</td>
+        <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${cls}">${DomUtils.escapeHtml(r.team)}</td>
         <td style="text-align:center;padding:6px 10px;border:1px solid #d1d5db;${cls}">${r.played}</td>
         <td style="text-align:center;padding:6px 10px;border:1px solid #d1d5db;${cls}">${r.win}</td>
         <td style="text-align:center;padding:6px 10px;border:1px solid #d1d5db;${cls}">${r.draw}</td>
@@ -1365,8 +1203,8 @@ async function exportStandingsImage() {
   }).join("");
 
   wrapper.innerHTML = `
-    <h2 style="margin:0 0 4px;font-size:22px;">${title}</h2>
-    <p style="margin:0 0 20px;color:#6b7280;font-size:13px;">导出时间：${dateStr}</p>
+    <h2 style="margin:0 0 4px;font-size:22px;">${DomUtils.escapeHtml(title)}</h2>
+    <p style="margin:0 0 20px;color:#6b7280;font-size:13px;">导出时间：${DomUtils.escapeHtml(dateStr)}</p>
     <div style="display:flex;gap:24px;align-items:flex-start;">${groupTables}</div>
   `;
   document.body.appendChild(wrapper);
@@ -1394,14 +1232,14 @@ async function exportScorersImage() {
   const rows = sorted.map((s, i) => {
     const top3 = i < 3 ? "font-weight:700;" : "";
     return `<tr><td style="text-align:center;padding:6px 14px;border:1px solid #d1d5db;${top3}">${i + 1}</td>
-      <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${top3}">${s.player}</td>
-      <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${top3}">${s.team}</td>
+      <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${top3}">${DomUtils.escapeHtml(s.player)}</td>
+      <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${top3}">${DomUtils.escapeHtml(s.team)}</td>
       <td style="text-align:center;padding:6px 14px;border:1px solid #d1d5db;${top3}">${s.goals}</td></tr>`;
   }).join("");
 
   wrapper.innerHTML = `
-    <h2 style="margin:0 0 4px;font-size:22px;">${state.currentSeason} 赛季 · 射手榜</h2>
-    <p style="margin:0 0 20px;color:#6b7280;font-size:13px;">导出时间：${dateStr}</p>
+    <h2 style="margin:0 0 4px;font-size:22px;">${DomUtils.escapeHtml(state.currentSeason)} 赛季 · 射手榜</h2>
+    <p style="margin:0 0 20px;color:#6b7280;font-size:13px;">导出时间：${DomUtils.escapeHtml(dateStr)}</p>
     <table style="border-collapse:collapse;font-size:14px;">
       <thead><tr style="background:#e8efff;">
         <th style="padding:6px 14px;border:1px solid #d1d5db;">排名</th>
@@ -1437,16 +1275,16 @@ async function exportCardsImage() {
     const total = c.yellow + c.red;
     const top3 = i < 3 ? "font-weight:700;" : "";
     return `<tr><td style="text-align:center;padding:6px 14px;border:1px solid #d1d5db;${top3}">${i + 1}</td>
-      <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${top3}">${c.player}</td>
-      <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${top3}">${c.team}</td>
+      <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${top3}">${DomUtils.escapeHtml(c.player)}</td>
+      <td style="text-align:left;padding:6px 14px;border:1px solid #d1d5db;${top3}">${DomUtils.escapeHtml(c.team)}</td>
       <td style="text-align:center;padding:6px 10px;border:1px solid #d1d5db;${top3}">${c.yellow}</td>
       <td style="text-align:center;padding:6px 10px;border:1px solid #d1d5db;${top3}">${c.red}</td>
       <td style="text-align:center;padding:6px 10px;border:1px solid #d1d5db;${top3}">${total}</td></tr>`;
   }).join("");
 
   wrapper.innerHTML = `
-    <h2 style="margin:0 0 4px;font-size:22px;">${state.currentSeason} 赛季 · 红黄牌榜</h2>
-    <p style="margin:0 0 20px;color:#6b7280;font-size:13px;">导出时间：${dateStr}</p>
+    <h2 style="margin:0 0 4px;font-size:22px;">${DomUtils.escapeHtml(state.currentSeason)} 赛季 · 红黄牌榜</h2>
+    <p style="margin:0 0 20px;color:#6b7280;font-size:13px;">导出时间：${DomUtils.escapeHtml(dateStr)}</p>
     <table style="border-collapse:collapse;font-size:14px;">
       <thead><tr style="background:#fff3cd;">
         <th style="padding:6px 14px;border:1px solid #d1d5db;">排名</th>
@@ -1502,45 +1340,10 @@ async function exportKnockoutImage() {
 }
 
 function generateMatchSummary(dateStr) {
-  const dayMatches = state.matches.filter((m) => m.date === dateStr && Array.isArray(m.score));
-  if (dayMatches.length === 0) return "所选日期没有已录入比分的比赛。";
-
-  const d = new Date(dateStr + "T00:00:00");
-  const title = `【${d.getMonth() + 1}月${d.getDate()}日赛果简报】`;
-
-  const groupLines = [];
-  ["A", "B"].forEach((g) => {
-    const gm = dayMatches.filter((m) => m.group === g);
-    if (gm.length === 0) return;
-    groupLines.push(`\n${g}组：`);
-    gm.forEach((m) => {
-      groupLines.push(`  ${m.home} ${m.score[0]}:${m.score[1]} ${m.away}`);
-    });
-  });
-
-  // Collect scorers for these matches - from state.scorers
-  // We don't have per-match scorer data, so list all scorers
-  const scorerLines = [];
-  const sortedScorers = [...state.scorers].filter((s) => s.goals > 0).sort((a, b) => b.goals - a.goals);
-  if (sortedScorers.length > 0) {
-    scorerLines.push("\n射手榜：");
-    sortedScorers.slice(0, 10).forEach((s, i) => {
-      scorerLines.push(`  ${i + 1}. ${s.player}(${s.team}) ×${s.goals}`);
-    });
-  }
-
-  // Cards for the day
-  const cardLines = [];
-  const yellows = state.cards.filter((c) => c.yellow > 0);
-  const reds = state.cards.filter((c) => c.red > 0);
-  if (yellows.length > 0) {
-    cardLines.push(`\n黄牌：${yellows.map((c) => `${c.player}(${c.team}${c.yellow > 1 ? "×" + c.yellow : ""})`).join("、")}`);
-  }
-  if (reds.length > 0) {
-    cardLines.push(`红牌：${reds.map((c) => `${c.player}(${c.team})`).join("、")}`);
-  }
-
-  return [title, ...groupLines, ...scorerLines, ...cardLines].join("\n");
+  const games = MatchCentre.games().filter(m => m.date === dateStr && m.played);
+  if (!games.length) return "所选日期没有已录入比分的比赛。";
+  const lines = games.map(m => `${m.label}　${m.home} ${m.score.join(":")} ${m.away}${m.penalty ? "（点球 " + m.penalty.join(":") + "）" : ""}`);
+  return [`【${formatDate(dateStr)}学院杯赛果简报】`, ...lines].join("\n");
 }
 
 function getBackupPayload() {
@@ -1548,6 +1351,8 @@ function getBackupPayload() {
     version: 2,
     season: state.currentSeason,
     exportedAt: new Date().toISOString(),
+    cardRules: state.cardRules,
+    lastNoticeHash: state.lastNoticeHash,
     groupATeams: state.groupATeams,
     groupBTeams: state.groupBTeams,
     matchSchedule: state.matchSchedule,
@@ -1570,19 +1375,59 @@ function downloadJson(filename, data) {
   URL.revokeObjectURL(url);
 }
 
-function applyBackupPayload(payload) {
-  if (!payload || !Array.isArray(payload.matches) || !Array.isArray(payload.scorers) || !Array.isArray(payload.cards)) {
-    throw new Error("备份文件结构不正确");
+function validateBackup(payload) {
+  if (!payload || payload.season !== state.currentSeason) {
+    throw new Error(`备份赛季缺失或与当前 ${state.currentSeason} 赛季不符，未修改数据。`);
   }
-  if (Array.isArray(payload.groupATeams)) state.groupATeams = payload.groupATeams;
-  if (Array.isArray(payload.groupBTeams)) state.groupBTeams = payload.groupBTeams;
-  if (Array.isArray(payload.matchSchedule)) state.matchSchedule = payload.matchSchedule;
-  if (Array.isArray(payload.knockoutSchedule)) state.knockoutSchedule = payload.knockoutSchedule;
-  state.matches = payload.matches;
-  if (Array.isArray(payload.knockoutMatches)) state.knockoutMatches = payload.knockoutMatches;
-  state.scorers = payload.scorers;
-  state.cards = payload.cards;
-  if (Array.isArray(payload.players)) state.players = payload.players;
+  const arrays = ["matches", "knockoutMatches", "matchSchedule", "knockoutSchedule", "scorers", "cards", "players"];
+  const hasText = (value) => typeof value === "string" && !!value.trim();
+  const nonnegative = (value) => Number.isSafeInteger(value) && value >= 0;
+  for (const name of arrays) {
+    const rows = payload[name];
+    if (!Array.isArray(rows) || rows.some((r) => !hasText(r?.id) || (r.season && r.season !== payload.season)) ||
+        new Set(rows.map((r) => r.id)).size !== rows.length) throw new Error("备份记录缺失、重复或赛季不符");
+  }
+  if (!Array.isArray(payload.groupATeams) || !Array.isArray(payload.groupBTeams)) throw new Error("备份文件结构不完整");
+  const teams = [...payload.groupATeams, ...payload.groupBTeams];
+  if (!teams.every(hasText) || new Set(teams).size !== teams.length) throw new Error("备份队名为空或重复");
+  if (payload.cardRules != null && (typeof payload.cardRules !== "object" || Array.isArray(payload.cardRules) ||
+      (payload.cardRules.yellowThreshold != null && (!nonnegative(payload.cardRules.yellowThreshold) || payload.cardRules.yellowThreshold < 1)))) {
+    throw new Error("备份纪律规则无效");
+  }
+  for (const [base, results] of [[payload.matchSchedule, payload.matches], [payload.knockoutSchedule, payload.knockoutMatches]]) {
+    const ids = new Set(base.map((m) => m.id));
+    if (base.length !== results.length || results.some((m) => !ids.has(m.id))) throw new Error("备份赛程与赛果编号不一致");
+  }
+  if (payload.scorers.some((r) => !hasText(r.player) || !hasText(r.team) || !nonnegative(r.goals)) ||
+      payload.cards.some((r) => !hasText(r.player) || !hasText(r.team) || !nonnegative(r.red) || !nonnegative(r.yellow)) ||
+      payload.players.some((r) => !hasText(r.player_name) || !hasText(r.team_name) || (r.jersey_number != null && !nonnegative(r.jersey_number)))) {
+    throw new Error("备份含无效的球员、进球或红黄牌记录");
+  }
+  for (const m of [...payload.matches, ...payload.knockoutMatches, ...payload.matchSchedule, ...payload.knockoutSchedule]) {
+    if (typeof m?.id !== "string" || (/^\d{4}-/.test(m.id) && !m.id.startsWith(payload.season + "-")) ||
+        (m.date && !ScheduleUtils.isMatchDate(m.date, payload.season))) throw new Error("备份含其他赛季的比赛或无效日期");
+    if (m.score != null && !ScheduleUtils.validScore(m.score)) throw new Error("备份含无效比分");
+  }
+  for (const m of [...payload.matches, ...payload.matchSchedule]) {
+    const group = m.group === "A" ? payload.groupATeams : m.group === "B" ? payload.groupBTeams : [];
+    if (!m.date || !Number.isInteger(m.round) || m.round < 1 || !group.includes(m.home) || !group.includes(m.away) || m.home === m.away) {
+      throw new Error("备份分组与比赛不符");
+    }
+  }
+  for (const m of [...payload.knockoutMatches, ...payload.knockoutSchedule]) {
+    if (!["QF", "SF", "Third", "Final"].includes(m.round)) throw new Error("淘汰赛轮次无效");
+    if (m.penalty != null && (!ScheduleUtils.validScore(m.penalty) || m.penalty[0] === m.penalty[1] ||
+        !m.score || m.score[0] !== m.score[1])) throw new Error("备份含无效点球比分");
+  }
+}
+
+function applyBackupPayload(payload) {
+  validateBackup(payload);
+  state.cardRules = { yellowThreshold: state.currentSeason === "2026" ? 2 : 3, ...payload.cardRules };
+  state.lastNoticeHash = payload.lastNoticeHash || state.cardRules.lastNoticeHash || "";
+  for (const field of ["groupATeams", "groupBTeams", "matchSchedule", "knockoutSchedule", "matches", "knockoutMatches", "scorers", "cards", "players"]) {
+    state[field] = payload[field];
+  }
 }
 
 function updatePlayerDatalist(teamSelectId, datalistId) {
@@ -1591,17 +1436,63 @@ function updatePlayerDatalist(teamSelectId, datalistId) {
   if (!datalist) return;
   if (!team) { datalist.innerHTML = ""; return; }
   const players = PlayerPool.getByTeam(state, team);
-  datalist.innerHTML = players.map((p) => `<option value="${p.player_name}">`).join("");
+  datalist.innerHTML = players.map((p) => `<option value="${DomUtils.escapeHtml(p.player_name)}">`).join("");
 }
 
 function renderPlayerPool() {
   PlayerPool.render(state, "#playersTable");
   const teamSelect = document.querySelector("#newPlayerTeam");
-  if (teamSelect) {
-    const allTeams = [...state.groupATeams, ...state.groupBTeams];
-    const poolTeams = PlayerPool.getTeams(state);
-    const mergedTeams = [...new Set([...allTeams, ...poolTeams])].sort((a, b) => a.localeCompare(b, "zh-CN"));
-    teamSelect.innerHTML = `<option value="">选择队伍</option>${mergedTeams.map((t) => `<option value="${t}">${t}</option>`).join("")}`;
+  if (!teamSelect) return;
+  const teams = [...new Set([...state.groupATeams, ...state.groupBTeams, ...PlayerPool.getTeams(state)])]
+    .sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const selected = teamSelect.dataset.season === state.currentSeason ? teamSelect.value : "";
+  if (teamSelect.dataset.season !== state.currentSeason) {
+    document.querySelector("#newPlayerName").value = "";
+    document.querySelector("#newPlayerNumber").value = "";
+  }
+  teamSelect.dataset.season = state.currentSeason;
+  teamSelect.innerHTML = `<option value="">选择队伍</option>${teams.map(t => `<option value="${DomUtils.escapeHtml(t)}">${DomUtils.escapeHtml(t)}</option>`).join("")}`;
+  teamSelect.value = teams.includes(selected) ? selected : "";
+}
+
+async function importPlayers(source) {
+  if (!source || !mustAdmin() || state.seasonLoading || state.cloudSaving) return false;
+  const request = seasonRequest;
+  const result = document.querySelector("#playerPoolResult");
+  const pasted = typeof source === "string";
+  if (!pasted && !/\.xlsx?$/i.test(source.name)) {
+    result.textContent = "请选择 .xlsx 或 .xls 文件。";
+    return false;
+  }
+  result.textContent = "正在解析名单…";
+  try {
+    const rows = pasted ? PlayerPool.parsePastedText(source) : await PlayerPool.parseExcelFile(source);
+    if (request !== seasonRequest || state.seasonLoading || state.cloudSaving || !mustAdmin()) return false;
+    if (!rows.length) {
+      result.textContent = "没有识别到球员。请核对首张工作表，至少提供姓名和球队两列，球衣号码可空。";
+      return false;
+    }
+    const teams = new Set([...state.groupATeams, ...state.groupBTeams]);
+    const unknown = [...new Set(rows.map(r => r.team).filter(t => teams.size && !teams.has(t)))];
+    const note = unknown.length ? `\n下列队名与分组不一致：${unknown.join("、")}。请先核对，或确认保留原队名。` : "";
+    if (!window.confirm(`${state.currentSeason} 赛季识别到 ${rows.length} 条球员记录。同队同名跳过，保留已有号码。${note}\n确定导入？`)) {
+      result.textContent = "已取消导入。";
+      return false;
+    }
+    const count = rows.filter(r => PlayerPool.add(state, r.name, r.number, r.team)).length;
+    if (!count) {
+      result.textContent = "未新增球员，名单中的同队同名记录已存在。";
+      return false;
+    }
+    if (!await persistChanges("导入球员失败")) {
+      result.textContent = "导入未确认，请刷新后核对球员库。";
+      return false;
+    }
+    result.textContent = `已新增 ${count} 名球员，跳过 ${rows.length - count} 条重复记录。`;
+    return true;
+  } catch (error) {
+    if (request === seasonRequest) result.textContent = `导入失败：${error.message}`;
+    return false;
   }
 }
 
@@ -1627,6 +1518,111 @@ function renderSeasonConfigLists() {
   const taB = document.querySelector("#teamNamesInputB");
   if (taA) taA.value = state.groupATeams.join("\n");
   if (taB) taB.value = state.groupBTeams.join("\n");
+  MatchCentre.estimate();
+}
+
+function canChangeGroupResults() {
+  if (!state.knockoutMatches.some(m => Array.isArray(m.score))) return true;
+  alert("淘汰赛已有比分，不能更改小组赛结果。请先核实并从后往前清除相关淘汰赛比分。");
+  return false;
+}
+
+function knockoutDependsOn(match, id) {
+  return [match.homeFrom, match.awayFrom].some(ref => ref === id + "-winner" || ref === id + "-loser");
+}
+
+function validateFixtureDate(match, date, knockout) {
+  if (!ScheduleUtils.isMatchDate(date, state.currentSeason)) return "请选择本赛季内有效的比赛日期。";
+  if (!knockout) {
+    const teams = [match.home, match.away];
+    if (state.matches.some(m => m.id !== match.id && m.date === date && (teams.includes(m.home) || teams.includes(m.away)))) {
+      return "该日期已有同队比赛，请另选日期。";
+    }
+    if (state.knockoutMatches.some(m => m.date && m.date <= date)) return "小组赛须早于淘汰赛。";
+  } else {
+    if (state.matches.some(m => m.date >= date)) return "淘汰赛须晚于全部小组赛。";
+    for (const m of state.knockoutMatches) {
+      if (!m.date) continue;
+      if (knockoutDependsOn(match, m.id) && m.date >= date) return "比赛日期须晚于对应的上一轮比赛。";
+      if (knockoutDependsOn(m, match.id) && m.date <= date) return "比赛日期须早于对应的下一轮比赛。";
+    }
+  }
+  return "";
+}
+
+function readResultInputs(match, knockout) {
+  const prefix = knockout ? "ko-" : "";
+  const values = kind => ["home", "away"].map(side => {
+    const field = document.getElementById(`${prefix}${kind}${side}-${match.id}`);
+    return field.validity?.badInput ? NaN : field.value.trim() || null;
+  });
+  const raw = values("");
+  const score = raw.map(n => n === null ? NaN : Number(n));
+  if (!ScheduleUtils.validScore(score)) {
+    alert("请填写双方完整比分，须为非负整数。");
+    return null;
+  }
+  let penalty = null;
+  if (knockout) {
+    const pair = values("pen-");
+    if (score[0] === score[1]) {
+      penalty = pair.map(n => n === null ? NaN : Number(n));
+      if (!ScheduleUtils.validScore(penalty) || penalty[0] === penalty[1]) {
+        alert("淘汰赛战平时，请填写能分出胜负的双方点球比分。");
+        return null;
+      }
+    } else if (pair.some(n => n !== null)) {
+      alert("常规比分已分出胜负，请清空点球栏。");
+      return null;
+    }
+  }
+  return { score, penalty };
+}
+
+async function handleFixtureAction(event, knockout) {
+  const button = event.target.closest("button");
+  if (!button || !mustAdmin()) return;
+  const { id, action } = button.dataset;
+  const match = (knockout ? state.knockoutMatches : state.matches).find(m => m.id === id);
+  if (!match) return;
+  const changeDate = action === (knockout ? "save-ko-date" : "save-date");
+  const saving = action === (knockout ? "save-ko" : "save-match");
+  const clearing = action === (knockout ? "clear-ko" : "clear-match");
+  if (!saving && !clearing && !changeDate) return;
+  const dateField = document.getElementById((knockout ? "ko-date-" : "date-") + id);
+  const date = dateField?.value || "";
+  const dateChanged = !clearing && date !== (match.date || "");
+  if (changeDate || dateChanged) {
+    const error = validateFixtureDate(match, date, knockout);
+    if (error) return alert(error);
+  }
+  if (!changeDate) {
+    if (!knockout && !canChangeGroupResults()) return;
+    const teams = knockout ? getKnockoutMatchTeams(id) : match;
+    if (saving && (!teams.home || !teams.away)) return alert("本场参赛队伍尚未确定，暂不能录入比分。");
+    const next = saving ? readResultInputs(match, knockout) : { score: null, penalty: null };
+    if (!next) return;
+    const played = Array.isArray(match.score);
+    const changed = String(match.score || "") !== String(next.score || "") ||
+      (knockout && String(match.penalty || "") !== String(next.penalty || ""));
+    if (changed && knockout && getMatchWinner(match)?.winner !== getMatchWinner(next)?.winner &&
+        state.knockoutMatches.some(m => knockoutDependsOn(m, id) && Array.isArray(m.score))) {
+      return alert("后续比赛已有比分，请先核实并清除对应的后续赛果，再改变晋级队伍。");
+    }
+    if (changed && played && !window.confirm(`确定${clearing ? "清除" : "更改"} ${teams.home || knockoutSource(match, "home")} vs ${teams.away || knockoutSource(match, "away")} 的原比分 ${match.score.join(":")} 吗？`)) return;
+    if (changed) {
+      match.score = next.score;
+      if (knockout) match.penalty = next.penalty;
+      if (!played && saving) clearSuspensionsForTeams(teams.home, teams.away);
+    }
+    if (!changed && !dateChanged) return;
+  }
+  if (dateChanged) {
+    match.date = date;
+    const base = (knockout ? state.knockoutSchedule : state.matchSchedule).find(m => m.id === id);
+    if (base) base.date = date;
+  }
+  if (!changeDate || dateChanged) await persistChanges(changeDate ? "改期失败" : "保存比分失败");
 }
 
 function bindEvents() {
@@ -1638,9 +1634,10 @@ function bindEvents() {
   bindIfExists("#addSeasonBtn", "click", async () => {
     if (!mustAdmin()) return;
     const newSeason = prompt("请输入新赛季年份（如 2027）：");
+    if (newSeason === null) return;
     if (!newSeason || !/^\d{4}$/.test(newSeason)) return alert("请输入有效的四位年份。");
     const seasons = getKnownSeasons();
-    if (seasons.includes(newSeason)) return alert("该赛季已存在。");
+    if (seasons.includes(newSeason)) return switchSeason(newSeason);
     seasons.push(newSeason);
     seasons.sort();
     saveKnownSeasons(seasons);
@@ -1654,144 +1651,111 @@ function bindEvents() {
     const season = state.currentSeason;
     const seasons = getKnownSeasons();
     if (seasons.length <= 1) return alert("至少保留一个赛季，无法删除。");
-    if (!window.confirm(`确定删除 ${season} 赛季的所有数据吗？\n\n此操作不可恢复！包括：比赛结果、射手榜、红黄牌、球员库、赛程配置。`)) return;
+    if (!window.confirm(`仅移除此浏览器中的 ${season} 赛季缓存和列表项，不删除云端记录。确认继续？`)) return;
 
     // Remove localStorage data
-    localStorage.removeItem(storageKey(season));
+    localStorage.removeItem(storageKey(season) + (state.mode === "cloud" ? "_public" : ""));
     // Remove from seasons list
     const updated = seasons.filter((s) => s !== season);
     saveKnownSeasons(updated);
     // Switch to first remaining season
-    await switchSeason(updated[0]);
+    await switchSeason(updated.at(-1));
     renderSeasonSelector();
   });
 
   // --- Player pool events ---
-  bindIfExists("#playerForm", "submit", async (e) => {
+  bindIfExists("#playerForm", "submit", async e => {
     e.preventDefault();
-    if (!mustAdmin()) return;
-    const name = document.querySelector("#newPlayerName").value.trim();
-    const number = document.querySelector("#newPlayerNumber").value;
+    if (!mustAdmin() || state.cloudSaving || state.seasonLoading) return;
+    const name = document.querySelector("#newPlayerName");
+    const number = document.querySelector("#newPlayerNumber");
     const team = document.querySelector("#newPlayerTeam").value;
-    if (!name || !team) return alert("请输入姓名和队伍。");
-    PlayerPool.add(state, name, number || null, team);
-    e.target.reset();
-    await persistChanges("保存球员失败");
-    renderPlayerPool();
+    if (!name.value.trim() || !team) return alert("请输入姓名和队伍。");
+    if (number.value && !/^\d{1,2}$/.test(number.value)) return alert("球衣号码须为 0 至 99 的整数，或留空。");
+    if (!PlayerPool.add(state, name.value, number.value, team)) return alert("该队已有同名球员，未重复添加。");
+    if (!await persistChanges("保存球员失败")) return;
+    name.value = "";
+    number.value = "";
+    name.focus();
   });
 
-  bindIfExists("#playersTable", "click", async (e) => {
+  bindIfExists("#playersTable", "click", async e => {
     const btn = e.target.closest("button");
-    if (!btn || !mustAdmin()) return;
-    if (btn.dataset.action === "remove-player") {
-      PlayerPool.remove(state, btn.dataset.id);
-      await persistChanges("删除球员失败");
-      renderPlayerPool();
-    }
+    if (!btn || !mustAdmin() || state.cloudSaving || state.seasonLoading) return;
+    if (btn.dataset.action !== "remove-player") return;
+    const p = state.players.find(row => row.id === btn.dataset.id);
+    if (!p || !window.confirm(`确定从 ${state.currentSeason} 赛季球员库移除 ${p.team_name} 的 ${p.player_name}？`)) return;
+    PlayerPool.remove(state, p.id);
+    await persistChanges("删除球员失败");
   });
 
   bindIfExists("#clearPlayersBtn", "click", async () => {
-    if (!mustAdmin()) return;
-    if (!window.confirm("确定清空当前赛季所有球员数据？")) return;
+    if (!mustAdmin() || state.cloudSaving || state.seasonLoading || !state.players.length) return;
+    if (!window.confirm(`确定清空 ${state.currentSeason} 赛季球员库中的 ${state.players.length} 名球员？`)) return;
     state.players = [];
     await persistChanges("清空球员库失败");
-    renderPlayerPool();
   });
 
-  // Excel drop zone
   const dropZone = document.querySelector("#excelDropZone");
   if (dropZone) {
-    dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("drag-over"); });
-    dropZone.addEventListener("dragleave", () => { dropZone.classList.remove("drag-over"); });
-    dropZone.addEventListener("drop", async (e) => {
+    dropZone.addEventListener("dragover", e => { e.preventDefault(); dropZone.classList.add("drag-over"); });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-over"));
+    dropZone.addEventListener("drop", async e => {
       e.preventDefault();
       dropZone.classList.remove("drag-over");
-      if (!mustAdmin()) return;
-      const file = e.dataTransfer.files[0];
-      if (!file) return;
-      if (!file.name.match(/\.xlsx?$/i)) return alert("请拖入 .xlsx 或 .xls 文件。");
-      try {
-        document.querySelector("#playerPoolResult").textContent = "正在解析 Excel...";
-        const rows = await PlayerPool.parseExcelFile(file);
-        if (!window.confirm(`解析到 ${rows.length} 名球员，确定导入？`)) return;
-        rows.forEach((r) => PlayerPool.add(state, r.name, r.number, r.team));
-        await persistChanges("导入球员失败");
-        renderPlayerPool();
-        document.querySelector("#playerPoolResult").textContent = `成功导入 ${rows.length} 名球员。`;
-      } catch (err) {
-        document.querySelector("#playerPoolResult").textContent = `导入失败：${err.message}`;
-      }
+      await importPlayers(e.dataTransfer.files[0]);
     });
   }
 
-  bindIfExists("#excelFileInput", "change", async (e) => {
-    if (!mustAdmin()) return;
+  bindIfExists("#excelFileInput", "change", async e => {
     const file = e.target.files[0];
-    if (!file) return;
-    try {
-      document.querySelector("#playerPoolResult").textContent = "正在解析 Excel...";
-      const rows = await PlayerPool.parseExcelFile(file);
-      if (!window.confirm(`解析到 ${rows.length} 名球员，确定导入？`)) { e.target.value = ""; return; }
-      rows.forEach((r) => PlayerPool.add(state, r.name, r.number, r.team));
-      await persistChanges("导入球员失败");
-      renderPlayerPool();
-      document.querySelector("#playerPoolResult").textContent = `成功导入 ${rows.length} 名球员。`;
-    } catch (err) {
-      document.querySelector("#playerPoolResult").textContent = `导入失败：${err.message}`;
-    }
     e.target.value = "";
+    await importPlayers(file);
   });
 
   bindIfExists("#parsePastePlayersBtn", "click", async () => {
-    if (!mustAdmin()) return;
-    const text = document.querySelector("#pastePlayersInput").value.trim();
-    if (!text) return alert("请粘贴表格数据。");
-    const rows = PlayerPool.parsePastedText(text);
-    if (rows.length === 0) return alert("未能解析出球员数据，请检查格式。");
-    if (!window.confirm(`解析到 ${rows.length} 名球员，确定导入？`)) return;
-    rows.forEach((r) => PlayerPool.add(state, r.name, r.number, r.team));
-    await persistChanges("导入球员失败");
-    renderPlayerPool();
-    document.querySelector("#pastePlayersInput").value = "";
-    document.querySelector("#playerPoolResult").textContent = `成功导入 ${rows.length} 名球员。`;
+    const field = document.querySelector("#pastePlayersInput");
+    const text = field.value;
+    if (!text.trim()) return alert("请粘贴表格数据。");
+    if (await importPlayers(text) && field.value === text) field.value = "";
   });
 
   // --- Season config events ---
   bindIfExists("#generateScheduleBtn", "click", async () => {
     if (!mustAdmin()) return;
-    const rawA = document.querySelector("#teamNamesInputA").value.trim();
-    const rawB = document.querySelector("#teamNamesInputB").value.trim();
-    const teamsA = rawA.split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
-    const teamsB = rawB.split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
-    if (teamsA.length < 2 || teamsB.length < 2) return alert("每组至少需要 2 支球队。");
-    const allTeams = [...teamsA, ...teamsB];
-    // Check for duplicates
-    const dupes = allTeams.filter((t, i) => allTeams.indexOf(t) !== i);
-    if (dupes.length > 0) return alert(`以下球队重复出现：${[...new Set(dupes)].join("、")}`);
+    const readGroup = selector => document.querySelector(selector).value.split(/\r?\n/).map(t => t.trim()).filter(Boolean);
+    const teamsA = readGroup("#teamNamesInputA");
+    const teamsB = readGroup("#teamNamesInputB");
+    const problem = ScheduleUtils.validateGroups(teamsA, teamsB);
+    if (problem) return alert(problem);
+    if (state.matches.some(m => Array.isArray(m.score)) || state.knockoutMatches.some(m => Array.isArray(m.score)) ||
+        state.scorers.length || state.cards.length) {
+      return alert("本赛季已有比赛记录，不能直接重新生成。调整日期请使用单场改期，新一届请新建赛季。");
+    }
+    const teams = new Set([...teamsA, ...teamsB]);
+    if (state.players.some(p => !teams.has(p.team_name))) return alert("球员库中存在未列入分组的球队，请先核对队名。");
     const startDate = document.querySelector("#groupStartDate").value || `${state.currentSeason}-03-23`;
+    if (!ScheduleUtils.isMatchDate(startDate, state.currentSeason)) return alert("请选择本赛季内有效的开赛日期。");
 
-    const msg = `即将生成 ${state.currentSeason} 赛季配置：\n\nA 组（${teamsA.length} 队）：${teamsA.join("、")}\nB 组（${teamsB.length} 队）：${teamsB.join("、")}\n\n此操作将覆盖当前赛季所有数据，确定继续？`;
+    const matches = [
+      ...ScheduleUtils.generateRoundRobin(teamsA, "A", state.currentSeason, startDate),
+      ...ScheduleUtils.generateRoundRobin(teamsB, "B", state.currentSeason, startDate)
+    ];
+    if (matches.some(m => !ScheduleUtils.isMatchDate(m.date, state.currentSeason))) return alert("排赛日期超出本赛季，请提前开赛日期。");
+    const msg = `即将生成 ${state.currentSeason} 赛季：\nA 组（${teamsA.length} 队）：${teamsA.join("、")}\nB 组（${teamsB.length} 队）：${teamsB.join("、")}\n\n${startDate} 开始，共 ${matches.length} 场小组赛、8 场淘汰赛。系统按每两天一轮初排，生成后可逐场改期。将替换本赛季未开赛的赛程，保留球员库。确定继续？`;
     if (!window.confirm(msg)) return;
-
-    const matchesA = ScheduleUtils.generateRoundRobin(teamsA, "A", state.currentSeason, startDate);
-    const matchesB = ScheduleUtils.generateRoundRobin(teamsB, "B", state.currentSeason, startDate);
-    const knockoutMatches = ScheduleUtils.generateKnockoutBracket(state.currentSeason);
 
     state.groupATeams = teamsA;
     state.groupBTeams = teamsB;
-    state.matchSchedule = [...matchesA, ...matchesB];
-    state.knockoutSchedule = knockoutMatches;
-    state.matches = [...matchesA, ...matchesB].map((m) => ({ ...m }));
-    state.knockoutMatches = knockoutMatches.map((m) => ({ ...m }));
-    state.scorers = [];
-    state.cards = [];
-    state.players = [];
-
-    await persistChanges("保存赛季配置失败");
+    state.matchSchedule = matches;
+    state.knockoutSchedule = ScheduleUtils.generateKnockoutBracket(state.currentSeason);
+    state.matches = matches.map(m => ({ ...m }));
+    state.knockoutMatches = state.knockoutSchedule.map(m => ({ ...m }));
+    const result = document.querySelector("#seasonConfigResult");
+    result.textContent = "";
+    if (!await persistChanges("保存赛季配置失败")) return;
     populateTeamSelects();
-    renderSeasonConfigLists();
-    renderPlayerPool();
-    document.querySelector("#seasonConfigResult").textContent = `赛季配置已生成：A 组 ${teamsA.length} 队，B 组 ${teamsB.length} 队，共 ${matchesA.length + matchesB.length} 场小组赛。`;
+    result.textContent = `赛程已生成：A 组 ${teamsA.length} 队，B 组 ${teamsB.length} 队，共 ${matches.length} 场小组赛、8 场淘汰赛。`;
     drawKnockoutArrows();
   });
 
@@ -1808,7 +1772,8 @@ function bindEvents() {
     state.groupATeams = [];
     state.groupBTeams = [];
     state.lastNoticeHash = "";
-    await persistChanges("重置赛季数据失败");
+    state.cardRules = { yellowThreshold: state.currentSeason === "2026" ? 2 : 3 };
+    if (!await persistChanges("重置赛季数据失败")) return;
     populateTeamSelects();
     renderSeasonConfigLists();
     renderPlayerPool();
@@ -1831,21 +1796,7 @@ function bindEvents() {
   });
 
   // --- Match results ---
-  bindIfExists("#matchInputList", "click", async (e) => {
-    const btn = e.target.closest("button"); if (!btn || !mustAdmin()) return;
-    const id = btn.dataset.id; const action = btn.dataset.action;
-    const m = state.matches.find((x) => x.id === id); if (!m) return;
-    if (action === "save-match") {
-      const h = Number(document.querySelector(`#home-${id}`).value);
-      const a = Number(document.querySelector(`#away-${id}`).value);
-      if (!Number.isInteger(h) || !Number.isInteger(a) || h < 0 || a < 0) return alert("请输入合法比分");
-      m.score = [h, a];
-      // Auto-clear suspensions for players on these teams
-      clearSuspensionsForTeams(m.home, m.away);
-    }
-    if (action === "clear-match") m.score = null;
-    await persistChanges("保存比分失败");
-  });
+  bindIfExists("#matchInputList", "click", e => handleFixtureAction(e, false));
 
   bindIfExists("#scorerForm", "submit", async (e) => {
     e.preventDefault(); if (!mustAdmin()) return;
@@ -1916,7 +1867,7 @@ function bindEvents() {
 
   bindIfExists("#parseNoticeBtn", "click", async () => {
     if (!mustAdmin()) return;
-    if (state.parseInProgress) return;
+    if (state.parseInProgress || !canChangeGroupResults()) return;
     const text = document.querySelector("#noticeInput").value.trim();
     if (!text) return alert("请先粘贴公告");
     const noticeHash = hashText(text);
@@ -1927,10 +1878,12 @@ function bindEvents() {
     }
     try {
       state.parseInProgress = true;
+      if (!/小组赛[(（]\d{1,2}月\d{1,2}日[)）]/.test(text)) return alert("未找到小组赛日期，请按“小组赛（3月15日）”格式分段。");
+      if (!confirm("本操作会更新匹配场次的比分，并累加公告中的进球及红黄牌，请确认没有重复录入。")) return;
       parseNotice(text);
       state.lastNoticeHash = noticeHash;
-      document.querySelector("#parseResult").textContent = "解析完成（增量更新，不会清空未提及场次）。";
-      await persistChanges("公告解析保存失败");
+      const saved = await persistChanges("公告解析保存失败");
+      document.querySelector("#parseResult").textContent = saved ? "解析完成（增量更新，不会清空未提及场次）。" : "保存未确认，请先检查原记录。";
     } finally {
       state.parseInProgress = false;
     }
@@ -1988,41 +1941,28 @@ function bindEvents() {
   });
 
   bindIfExists("#resetResultsBtn", "click", async () => {
-    if (!mustAdmin()) return;
+    if (!mustAdmin() || !canChangeGroupResults() || !confirm("确定清空本赛季全部小组比分及同分排名确认？请先备份。")) return;
+    delete state.cardRules.tieDecisions;
     state.matches.forEach((m) => { m.score = null; });
     await persistChanges("清空比分失败");
   });
 
   bindIfExists("#clearScorersBtn", "click", async () => {
-    if (!mustAdmin()) return;
+    if (!mustAdmin() || !confirm("确定清空本赛季射手榜？")) return;
     state.scorers = [];
     await persistChanges("清空射手榜失败");
   });
   bindIfExists("#clearCardsBtn", "click", async () => {
-    if (!mustAdmin()) return;
+    if (!mustAdmin() || !confirm("确定清空本赛季红黄牌和停赛记录？")) return;
+    delete state.cardRules.servedReds;
     state.cards = [];
     await persistChanges("清空红黄牌榜失败");
   });
 
-  bindIfExists("#knockoutInputList", "click", async (e) => {
-    const btn = e.target.closest("button"); if (!btn || !mustAdmin()) return;
-    const id = btn.dataset.id; const action = btn.dataset.action;
-    const m = state.knockoutMatches.find((x) => x.id === id); if (!m) return;
-    if (action === "save-ko") {
-      const h = Number(document.querySelector(`#ko-home-${id}`).value);
-      const a = Number(document.querySelector(`#ko-away-${id}`).value);
-      const ph = document.querySelector(`#ko-pen-home-${id}`).value;
-      const pa = document.querySelector(`#ko-pen-away-${id}`).value;
-      if (!Number.isInteger(h) || !Number.isInteger(a) || h < 0 || a < 0) return alert("请输入合法比分");
-      m.score = [h, a];
-      m.penalty = (ph && pa) ? [Number(ph), Number(pa)] : null;
-    }
-    if (action === "clear-ko") { m.score = null; m.penalty = null; }
-    await persistChanges("保存淘汰赛比分失败");
-  });
+  bindIfExists("#knockoutInputList", "click", e => handleFixtureAction(e, true));
 
   bindIfExists("#resetKnockoutBtn", "click", async () => {
-    if (!mustAdmin()) return;
+    if (!mustAdmin() || !confirm("确定清空本赛季全部淘汰赛比分和点球结果？请先备份。")) return;
     state.knockoutMatches.forEach((m) => { m.score = null; m.penalty = null; });
     await persistChanges("清空淘汰赛比分失败");
   });
@@ -2137,13 +2077,16 @@ function bindEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      const request = seasonRequest;
       const text = await file.text();
       const payload = JSON.parse(text);
-      if (!window.confirm("将用该备份覆盖当前数据，确定继续吗？")) return;
+      if (request !== seasonRequest || !mustAdmin() || state.cloudSaving) return;
+      validateBackup(payload);
+      const target = state.mode === "cloud" ? "云端" : "本机";
+      if (!window.confirm(`将覆盖${target} ${payload.season} 赛季的赛程、赛果、球员及纪律数据（共 ${payload.matches.length} 场小组赛），请确认已备份。继续？`)) return;
       applyBackupPayload(payload);
-      saveLocal();
-      await saveCloudAll();
-      renderAll();
+      if (!await persistChanges("恢复失败")) return;
+      populateTeamSelects();
       document.querySelector("#backupResult").textContent = "备份恢复成功。";
     } catch (error) {
       alert(`恢复失败：${error.message}`);
@@ -2156,9 +2099,7 @@ function bindEvents() {
     if (!mustAdmin()) return;
     if (state.mode !== "cloud") return alert("当前不是云端模式。");
     try {
-      await loadCloudData();
-      saveLocal();
-      renderAll();
+      if (!await switchSeason(state.currentSeason)) return;
       document.querySelector("#backupResult").textContent = "已从云端重新读取。";
     } catch (error) {
       alert(`读取云端失败：${error.message}`);
@@ -2206,55 +2147,87 @@ function bindEvents() {
   if (mediaDateEl) mediaDateEl.value = new Date().toISOString().slice(0, 10);
 }
 
-async function refreshAuth() {
-  if (state.mode !== "cloud") {
-    state.canEdit = true;
-    state.currentUserEmail = "local-admin";
-    state.adminRole = "owner";
-    state.canManageAdmins = true;
-    updateModeUI();
-    return;
-  }
-  const { data } = await state.supabase.auth.getSession();
-  const email = data?.session?.user?.email || "";
-  state.currentUserEmail = email;
-  if (!email) {
-    state.canEdit = false;
-    state.adminRole = "";
-    state.canManageAdmins = false;
-    updateModeUI();
-    return;
-  }
+function clearAdminSession() {
+  state.canEdit = false;
+  state.isMediaOnly = false;
+  state.canManageAdmins = false;
+  state.currentUserEmail = "";
+  state.adminRole = "";
+  state.adminUsers = [];
+  state.players = [];
+  cloudBaseline = null;
+}
 
-  // 优先从云端管理员表判断；失败时回退前端白名单
-  try {
-    const { data: adminRow, error } = await state.supabase
-      .from("admin_users")
-      .select("email,is_active,role")
-      .eq("email", email)
-      .eq("is_active", true)
-      .maybeSingle();
-    if (error) throw error;
-    state.canEdit = !!adminRow;
-    state.adminRole = adminRow?.role || "";
-    state.isMediaOnly = state.adminRole === "media_editor";
-    state.canManageAdmins = state.adminRole === "owner";
-    if (state.canEdit) await loadAdminUsers();
-  } catch (err) {
-    console.warn("admin_users check failed, fallback ADMIN_EMAILS:", err);
-    state.canEdit = ADMIN_EMAILS.includes(email);
-    state.adminRole = state.canEdit ? "owner" : "";
-    state.canManageAdmins = state.canEdit;
-    state.adminUsers = [];
-  }
+async function refreshAuth(signal) {
+  if (state.mode !== "cloud") return;
+  clearAdminSession();
+  const request = ++seasonRequest;
+  state.seasonLoading = true;
   updateModeUI();
+  let accessMessage = "";
+  try {
+    const { data, error } = await state.supabase.auth.getSession();
+    if (error) throw error;
+    const email = data?.session?.user?.email;
+    if (email) {
+      let query = state.supabase.from("admin_users").select("email,is_active,role")
+        .eq("email", email).eq("is_active", true);
+      if (signal) query = query.abortSignal(signal);
+      const result = await query.maybeSingle();
+      if (result.error) throw result.error;
+      if (request !== seasonRequest) return;
+      if (["owner", "admin", "media_editor"].includes(result.data?.role)) {
+        state.currentUserEmail = email;
+        state.adminRole = result.data.role;
+        if (state.adminRole === "owner") await loadAdminUsers(signal);
+      } else accessMessage = "当前账号没有管理权限，仅可浏览";
+    }
+  } catch {
+    if (request !== seasonRequest) return;
+    clearAdminSession();
+    accessMessage = "管理员身份验证失败，仅可浏览";
+  }
+  if (request !== seasonRequest) return;
+  try {
+    if (!await loadCloudData(signal)) return;
+    state.isMediaOnly = state.adminRole === "media_editor";
+    state.canEdit = state.isMediaOnly || !!cloudBaseline;
+    state.canManageAdmins = state.adminRole === "owner" && state.canEdit;
+    if (accessMessage) state.syncStatus = accessMessage;
+  } catch {
+    if (request !== seasonRequest) return;
+    useOfflineSeason();
+  }
+  state.seasonLoading = false;
+  if (!signal) {
+    populateTeamSelects();
+    renderAll();
+  }
+}
+
+function requestedSeason() {
+  const year = new URLSearchParams(window.location.search).get("season");
+  return /^\d{4}$/.test(year) ? year : null;
 }
 
 async function tryInitSupabase() {
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !window.supabase) {
+  const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  const demo = new URLSearchParams(window.location.search).get("demo") === "1";
+  if (window.location.protocol === "file:" || (localHost && demo)) {
     state.mode = "local";
+    state.syncStatus = "本机演示 · 不同步到云端";
+    state.currentUserEmail = "local-admin";
+    state.canEdit = true;
+    state.adminRole = "owner";
+    loadLocal();
     return;
   }
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !window.supabase) {
+    useOfflineSeason();
+    return;
+  }
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 8000);
   try {
     state.supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
@@ -2264,35 +2237,26 @@ async function tryInitSupabase() {
       }
     });
     state.mode = "cloud";
-    await loadCloudData();
-    await refreshAuth();
-  } catch (e) {
-    console.warn(e);
-    state.mode = "local";
+    const { data, error } = await state.supabase.from("season_config")
+      .select("season,group_a_teams,group_b_teams").abortSignal(controller.signal);
+    if (error || !Array.isArray(data)) throw error || new Error("无法读取赛季列表");
+    const configured = cleanSeasons(data.filter((c) => c.group_a_teams?.length && c.group_b_teams?.length).map((c) => c.season));
+    state.currentSeason = requestedSeason() || configured.at(-1) || "2026";
+    saveKnownSeasons(["2026", "2027", state.currentSeason, ...data.map((c) => c.season)]);
+    await refreshAuth(controller.signal);
+  } catch {
+    useOfflineSeason();
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 }
 
 async function init() {
-  migrateV3toV4();
-  loadLocal();
-
-  // Ensure default 2026 config if empty
-  if (state.currentSeason === "2026" && state.matchSchedule.length === 0) {
-    state.groupATeams = [...CONFIG.groups.A];
-    state.groupBTeams = [...CONFIG.groups.B];
-    state.matchSchedule = CONFIG.matches.map((m) => ({ ...m }));
-    state.knockoutSchedule = CONFIG.knockoutMatches.map((m) => ({ ...m }));
-    state.matches = CONFIG.matches.map((m) => ({ ...m }));
-    state.scorers = INITIAL_SCORERS.map((s) => ({ ...s, id: makeId() }));
-    state.cards = INITIAL_CARDS.map((c) => ({ ...c, id: makeId() }));
-  }
-
-  populateTeamSelects();
+  try { migrateV3toV4(); } catch { /* A blocked local cache must not break cloud reads. */ }
+  state.currentSeason = requestedSeason() || "2026";
+  saveKnownSeasons([...getKnownSeasons(), state.currentSeason]);
   await tryInitSupabase();
-  if (state.mode === "local") {
-    state.canEdit = true;
-    state.currentUserEmail = "local-admin";
-  }
+  populateTeamSelects();
   // Set summary date to last match date or today
   const summaryDateEl = document.querySelector("#summaryDate");
   if (summaryDateEl) {
@@ -2305,22 +2269,11 @@ async function init() {
   bindEvents();
   initTabSwitch();
   drawKnockoutArrows();
-  window.addEventListener("resize", () => drawKnockoutArrows());
+  window.addEventListener("resize", scheduleKnockoutArrowDraw);
 }
 
 function initTabSwitch() {
-  const tabBar = document.querySelector(".tab-bar");
-  if (!tabBar) return;
-  tabBar.addEventListener("click", (e) => {
-    const btn = e.target.closest(".tab-btn");
-    if (!btn) return;
-    const tab = btn.dataset.tab;
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".tab-panel").forEach((p) => {
-      const isTarget = p.id === `panel-${tab}`;
-      p.classList.toggle("hidden", !isTarget);
-    });
-  });
+  MatchCentre.bind();
 }
 
 init();

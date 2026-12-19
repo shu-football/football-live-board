@@ -12,6 +12,7 @@ Thumbs.db
 
 # Node (just in case)
 node_modules/
+dist/
 
 # Local backup files
 *.zip

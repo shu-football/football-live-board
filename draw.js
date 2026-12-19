@@ -1,189 +1,151 @@
-// draw.js — 线上抽签逻辑
+// 独立抽签页，只在当前页面展示结果，不写入赛事数据。
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const input = $("drawTeamInput");
+  const start = $("startDrawBtn");
+  const reset = $("resetDrawBtn");
+  const skip = $("skipAnimation");
+  const status = $("drawStatus");
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  skip.checked = reducedMotion.matches;
+  let drawing = false;
+  let result = null;
 
-let drawState = {
-  teams: [],
-  groupA: [],
-  groupB: [],
-  animating: false
-};
-
-function generateSlots() {
-  const raw = document.querySelector("#drawTeamInput").value.trim();
-  const teams = raw.split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
-  if (teams.length < 4) {
-    document.querySelector("#drawStatus").textContent = "请至少输入 4 支球队。";
-    return false;
+  function renderGroup(group, count) {
+    const list = $("slots" + group);
+    $("count" + group).textContent = count ? count + " 席" : "待抽签";
+    list.replaceChildren();
+    if (!count) {
+      const placeholder = document.createElement("li");
+      placeholder.className = "placeholder";
+      placeholder.textContent = "等待参赛名单";
+      list.append(placeholder);
+      return;
+    }
+    for (let i = 1; i <= count; i++) {
+      const item = document.createElement("li");
+      const number = document.createElement("span");
+      number.textContent = group + String(i).padStart(2, "0");
+      const name = document.createElement("strong");
+      name.textContent = "待揭晓";
+      name.className = "draw-slot empty";
+      item.append(number, name);
+      list.append(item);
+    }
   }
-  drawState.teams = teams;
-  const half = Math.ceil(teams.length / 2);
-  const countA = half;
-  const countB = teams.length - half;
 
-  const slotsA = document.querySelector("#slotsA");
-  const slotsB = document.querySelector("#slotsB");
-  slotsA.innerHTML = Array.from({ length: countA }, (_, i) =>
-    `<div class="draw-slot empty" data-group="A" data-index="${i}">?</div>`
-  ).join("");
-  slotsB.innerHTML = Array.from({ length: countB }, (_, i) =>
-    `<div class="draw-slot empty" data-group="B" data-index="${i}">?</div>`
-  ).join("");
+  function prepare() {
+    if (drawing) return;
+    result = null;
+    $("drawHeading").textContent = "小组签位";
+    $("drawResultSection").hidden = true;
+    $("manualCopy").hidden = true;
+    $("copyStatus").textContent = "";
+    const teams = input.value.split(/\r?\n/).map((team) => team.replace(/[\u200B\uFEFF]/g, "").trim()).filter(Boolean);
+    const { groupA, groupB } = ScheduleUtils.splitGroups(teams, false);
+    const error = teams.length < 8 ? "还需录入 " + (8 - teams.length) + " 支球队。"
+      : ScheduleUtils.validateGroups(groupA, groupB);
+    $("drawCount").textContent = String(teams.length).padStart(2, "0");
+    renderGroup("A", error ? 0 : groupA.length);
+    renderGroup("B", error ? 0 : groupB.length);
+    start.disabled = !!error;
+    start.textContent = "开始抽签";
+    reset.disabled = !input.value;
+    status.classList.toggle("error", !!error && teams.length >= 8);
+    status.textContent = teams.length ? error || "名单已就绪，请核对后开始。" : "";
+    return error ? null : teams;
+  }
 
-  document.querySelector("#drawResultSection").style.display = "none";
-  document.querySelector("#drawStatus").textContent = `已就绪：${teams.length} 支球队，A 组 ${countA} 席，B 组 ${countB} 席。`;
-  return true;
-}
+  function lock(locked) {
+    drawing = locked;
+    input.readOnly = locked;
+    reset.disabled = skip.disabled = locked;
+    start.disabled = locked || !!result;
+    $("drawDisplaySection").setAttribute("aria-busy", String(locked));
+  }
 
-function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function runDrawAnimation() {
-  if (drawState.animating) return;
-  drawState.animating = true;
-
-  const btn = document.querySelector("#startDrawBtn");
-  btn.disabled = true;
-  document.querySelector("#drawStatus").textContent = "抽签进行中...";
-
-  // Split with shuffle
-  const { groupA, groupB } = ScheduleUtils.splitGroups(drawState.teams, true);
-  drawState.groupA = groupA;
-  drawState.groupB = groupB;
-
-  const allSlots = [...document.querySelectorAll(".draw-slot")];
-  const allNames = [...drawState.teams];
-  const shuffledPool = [...allNames];
-
-  allSlots.forEach((slot) => {
-    slot.textContent = shuffledPool[Math.floor(Math.random() * shuffledPool.length)];
-    slot.classList.add("animating");
-    slot.classList.remove("empty", "revealed");
-  });
-
-  // Phase 1: Fast cycling (1.5s, 80ms interval)
-  await cyclePhase(allSlots, shuffledPool, 1500, 80);
-  // Phase 2: Medium cycling (1s, 200ms interval)
-  await cyclePhase(allSlots, shuffledPool, 1000, 200);
-  // Phase 3: Slow cycling (0.8s, 450ms interval)
-  await cyclePhase(allSlots, shuffledPool, 800, 450);
-  // Brief pause
-  await sleep(300);
-
-  // Reveal final results
-  revealResults();
-
-  drawState.animating = false;
-  btn.disabled = false;
-  document.querySelector("#drawStatus").textContent = "抽签完成！";
-  document.querySelector("#drawResultSection").style.display = "block";
-}
-
-function cyclePhase(slots, pool, duration, interval) {
-  return new Promise((resolve) => {
-    const start = Date.now();
-    const timer = setInterval(() => {
-      // Shuffle pool and randomly assign
-      ScheduleUtils.shuffle(pool);
-      slots.forEach((slot, i) => {
-        slot.textContent = pool[i % pool.length];
-      });
-      if (Date.now() - start >= duration) {
-        clearInterval(timer);
-        resolve();
+  async function draw() {
+    if (drawing) return;
+    const teams = prepare();
+    if (!teams) return;
+    lock(true);
+    start.textContent = "抽签中…";
+    status.textContent = "正在分组，请等待全部签位揭晓。";
+    try {
+      const groups = ScheduleUtils.splitGroups(teams, true);
+      const slots = [...document.querySelectorAll(".draw-slot")];
+      const names = [...groups.groupA, ...groups.groupB];
+      const animate = !skip.checked && !reducedMotion.matches;
+      if (window.innerWidth < 760) $("drawDisplaySection").scrollIntoView({ block: "start" });
+      if (animate) {
+        for (let step = 0; step < 8; step++) {
+          const pool = ScheduleUtils.shuffle(teams);
+          slots.forEach((slot, i) => {
+            slot.className = "draw-slot rolling";
+            slot.textContent = pool[i];
+          });
+          await wait(85 + step * 10);
+        }
       }
-    }, interval);
-  });
-}
-
-function revealResults() {
-  const slotsA = document.querySelectorAll("#slotsA .draw-slot");
-  const slotsB = document.querySelectorAll("#slotsB .draw-slot");
-
-  // Reveal A group slots sequentially
-  drawState.groupA.forEach((team, i) => {
-    if (slotsA[i]) {
-      setTimeout(() => {
-        slotsA[i].textContent = team;
-        slotsA[i].classList.remove("animating");
-        slotsA[i].classList.add("revealed");
-      }, i * 120);
-    }
-  });
-  // Clear extra A slots if any
-  for (let i = drawState.groupA.length; i < slotsA.length; i++) {
-    if (slotsA[i]) {
-      setTimeout(() => {
-        slotsA[i].textContent = "";
-        slotsA[i].classList.remove("animating");
-        slotsA[i].style.opacity = "0";
-      }, drawState.groupA.length * 120);
+      for (let i = 0; i < slots.length; i++) {
+        slots[i].textContent = names[i];
+        slots[i].className = "draw-slot revealed";
+        if (animate) await wait(Math.min(145, 2400 / slots.length));
+      }
+      result = groups;
+      $("drawResultSection").hidden = false;
+      $("drawHeading").textContent = "抽签结果";
+      start.textContent = "抽签完成";
+      status.textContent = "请先复制结果。修改名单将清除本次分组。";
+    } catch {
+      prepareAfterError();
+    } finally {
+      lock(false);
     }
   }
 
-  // Reveal B group slots sequentially
-  const delayB = drawState.groupA.length * 120 + 200;
-  drawState.groupB.forEach((team, i) => {
-    if (slotsB[i]) {
-      setTimeout(() => {
-        slotsB[i].textContent = team;
-        slotsB[i].classList.remove("animating");
-        slotsB[i].classList.add("revealed");
-      }, delayB + i * 120);
+  function prepareAfterError() {
+    result = null;
+    start.textContent = "重新尝试";
+    status.textContent = "抽签未完成，请重新尝试。";
+    renderGroup("A", 0);
+    renderGroup("B", 0);
+  }
+
+  async function copyResult() {
+    if (drawing || !result) return;
+    const current = result;
+    const text = ["A", "B"].map((group) =>
+      group + " 组：\n" + current["group" + group].map((team, i) => (i + 1) + ". " + team).join("\n")
+    ).join("\n\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      if (result !== current) return;
+      $("manualCopy").hidden = true;
+      $("copyStatus").textContent = "分组结果已复制。";
+    } catch {
+      if (result !== current) return;
+      $("copyStatus").textContent = "无法自动复制，请手动复制下方结果。";
+      const manual = $("manualCopy");
+      manual.value = text;
+      manual.hidden = false;
+      manual.select();
     }
+  }
+
+  input.addEventListener("input", prepare);
+  start.addEventListener("click", draw);
+  reset.addEventListener("click", () => {
+    if (drawing || !window.confirm("清空参赛名单和本次抽签结果？")) return;
+    input.value = "";
+    prepare();
+    input.focus();
   });
-
-  // Populate result lists
-  const finalDelay = delayB + drawState.groupB.length * 120 + 300;
-  setTimeout(() => {
-    document.querySelector("#resultGroupA").innerHTML = drawState.groupA.map((t) => `<li>${t}</li>`).join("");
-    document.querySelector("#resultGroupB").innerHTML = drawState.groupB.map((t) => `<li>${t}</li>`).join("");
-  }, finalDelay);
-}
-
-function exportResult() {
-  const lines = [
-    "===== 抽签结果 =====",
-    "",
-    "A 组：",
-    ...drawState.groupA.map((t, i) => `  ${i + 1}. ${t}`),
-    "",
-    "B 组：",
-    ...drawState.groupB.map((t, i) => `  ${i + 1}. ${t}`),
-    "",
-    "===================="
-  ];
-  const text = lines.join("\n");
-  navigator.clipboard.writeText(text).then(() => {
-    document.querySelector("#drawStatus").textContent = "结果已复制到剪贴板。";
-  }).catch(() => {
-    document.querySelector("#drawStatus").textContent = "复制失败，请手动复制下方结果。";
+  $("redrawBtn").addEventListener("click", () => {
+    if (result && !drawing && window.confirm("重新抽签将替换本次分组，确定继续？")) draw();
   });
-}
-
-// Init
-document.addEventListener("DOMContentLoaded", () => {
-  document.querySelector("#drawTeamInput").addEventListener("input", generateSlots);
-  generateSlots();
-
-  document.querySelector("#startDrawBtn").addEventListener("click", () => {
-    if (!generateSlots()) return;
-    runDrawAnimation();
-  });
-
-  document.querySelector("#resetDrawBtn").addEventListener("click", () => {
-    drawState.teams = [];
-    drawState.groupA = [];
-    drawState.groupB = [];
-    document.querySelector("#slotsA").innerHTML = "";
-    document.querySelector("#slotsB").innerHTML = "";
-    document.querySelector("#drawResultSection").style.display = "none";
-    document.querySelector("#drawStatus").textContent = "";
-    document.querySelector("#drawTeamInput").value = "";
-    document.querySelector("#drawTeamInput").focus();
-  });
-
-  document.querySelector("#exportResultBtn").addEventListener("click", exportResult);
-
-  document.querySelector("#redrawBtn").addEventListener("click", () => {
-    if (!generateSlots()) return;
-    runDrawAnimation();
-  });
-});
+  $("exportResultBtn").addEventListener("click", copyResult);
+  prepare();
+})();

@@ -1,0 +1,13 @@
+{
+  "name": "sufa-college-cup",
+  "private": true,
+  "scripts": {
+    "build": "node build-site.js",
+    "test": "node --test tests/cloud.test.js tests/player-pool.test.js tests/rankings.js tests/schedule.js tests/run-tests.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.1",
+    "html2canvas": "1.4.1",
+    "xlsx": "0.18.5"
+  }
+}

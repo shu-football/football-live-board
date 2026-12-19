@@ -5,11 +5,17 @@ const PlayerPool = (() => {
     return `p-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
 
-  // Add a single player
+  function jerseyNumber(value) {
+    const text = String(value ?? "").normalize("NFKC").trim().replace(/号$/, "").trim();
+    return /^\d{1,2}$/.test(text) ? Number(text) : null;
+  }
+
   function add(state, name, number, team) {
-    if (!name || !team) return null;
-    const jersey_number = number ? Number(number) : null;
-    const p = { id: makeId(), player_name: name.trim(), jersey_number, team_name: team };
+    const player_name = String(name ?? "").trim();
+    const team_name = String(team ?? "").trim();
+    if (!player_name || !team_name) return null;
+    if (state.players.some(p => p.player_name === player_name && p.team_name === team_name)) return null;
+    const p = { id: makeId(), player_name, jersey_number: jerseyNumber(number), team_name };
     state.players.push(p);
     return p;
   }
@@ -39,89 +45,75 @@ const PlayerPool = (() => {
     return [...new Set(state.players.map((p) => p.team_name))].sort((a, b) => a.localeCompare(b, "zh-CN"));
   }
 
-  // Parse Excel file using SheetJS. Returns [{name, number, team}]
-  function parseExcelFile(file) {
-    return new Promise((resolve, reject) => {
-      if (typeof XLSX === "undefined") return reject(new Error("XLSX 库未加载，请刷新页面后重试。"));
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const wb = XLSX.read(e.target.result, { type: "array" });
-          const sheet = wb.Sheets[wb.SheetNames[0]];
-          const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-          if (rows.length < 2) return reject(new Error("Excel 文件为空或只有表头。"));
-          // Try to detect columns: look for name/number/team in header
-          const header = rows[0].map((h) => String(h || "").trim());
-          const colMap = { name: -1, number: -1, team: -1 };
-          header.forEach((h, i) => {
-            const lower = h.toLowerCase();
-            if (lower.includes("姓名") || lower.includes("名字") || lower.includes("name") || lower.includes("球员")) colMap.name = i;
-            if (lower.includes("号码") || lower.includes("编号") || lower.includes("号") || lower.includes("number") || lower.includes("no")) colMap.number = i;
-            if (lower.includes("球队") || lower.includes("队伍") || lower.includes("team") || lower.includes("学院")) colMap.team = i;
-          });
-          // If header detection fails, assume columns: 0=name, 1=number, 2=team
-          if (colMap.name < 0) colMap.name = 0;
-          if (colMap.team < 0) colMap.team = colMap.name >= 0 ? 2 : 0;
-          if (colMap.number < 0 && colMap.name === 0 && colMap.team === 2) colMap.number = 1;
-
-          const parsed = [];
-          for (let i = 1; i < rows.length; i++) {
-            const row = rows[i];
-            if (!row || row.every((c) => !c)) continue;
-            const name = String(row[colMap.name] || "").trim();
-            const number = row[colMap.number] !== undefined ? Number(row[colMap.number]) || null : null;
-            const team = String(row[colMap.team] || "").trim();
-            if (name && team) parsed.push({ name, number, team });
-          }
-          resolve(parsed);
-        } catch (err) { reject(err); }
-      };
-      reader.onerror = () => reject(new Error("文件读取失败。"));
-      reader.readAsArrayBuffer(file);
-    });
+  function cleanCell(value) {
+    return String(value ?? "").trim().replace(/^["']|["']$/g, "").trim();
   }
 
-  // Parse pasted text. Supports tab/comma/space separated and quoted values.
-  function parsePastedText(text) {
-    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  // Exact column labels keep 学号、序号、手机号 and 身份证号 out of the jersey column.
+  function columnsOf(row) {
+    const labels = row.map(v => cleanCell(v).normalize("NFKC").toLowerCase()
+      .replace(/\([^)]*\)/g, "").replace(/[\s.*:：]/g, ""));
+    const find = pattern => labels.findIndex(label => pattern.test(label));
+    const name = find(/^(?:(?:参赛)?(?:球员|队员|选手|运动员|学生)?(?:姓名|名字)|球员|name|player|playername|fullname)$/);
+    let team = find(/^(?:所属|代表|参赛)?(?:球队|队伍|队名|球队名称|队伍名称|代表队|team|teamname)$/);
+    if (team < 0) team = find(/^(?:所属学院|学院|学院名称|学院名|院系|college|school)$/);
+    let number = find(/^(?:球衣号码?|队服号码?|球员号码?|背号|(?:jersey|shirt)(?:no|number|#)?)$/);
+    if (number < 0) number = find(/^(?:号码|号数|number|no|#)$/);
+    if (name < 0 && team < 0 && number < 0 && find(/^(?:序号|学号|手机号|身份证号|studentid)$/) < 0) return null;
+    return { name, team, number };
+  }
+
+  function parseRows(rows) {
     const parsed = [];
-    for (const line of lines) {
-      // Try tab-separated first
-      let parts = line.split("\t");
-      if (parts.length < 3) parts = line.split(",");
-      if (parts.length < 3) parts = line.split(/\s{2,}/);
-      if (parts.length < 2) continue;
-      const name = (parts[0] || "").trim().replace(/^["']|["']$/g, "");
-      const numStr = (parts[1] || "").trim();
-      const number = numStr && /^\d+$/.test(numStr) ? Number(numStr) : null;
-      const team = (parts[2] || "").trim().replace(/^["']|["']$/g, "");
-      // If number field looks like text and team is empty, shift
-      if (number === null && team) {
-        // parts[1] might be team, no number
-        if (name && team) parsed.push({ name, number: null, team });
-      } else if (number !== null) {
-        if (name && team) parsed.push({ name, number, team });
-        // If no explicit team, parts[2] might be missing — use parts[1] as team if it looks like text
-        else if (name && number && !team) {
-          parsed.push({ name, number: null, team: String(parts[1] || "").trim() });
-        }
-      } else {
-        // name + team only (no number)
-        if (name && numStr) parsed.push({ name, number: null, team: numStr });
+    const headerIndex = rows.findIndex(row => columnsOf(row)?.name >= 0);
+    let columns;
+    for (const row of rows.slice(Math.max(0, headerIndex))) {
+      const header = columnsOf(row);
+      if (header) {
+        columns = header;
+        continue;
       }
+      // Without a header, accept only the displayed 姓名/号码/球队 or 姓名/球队 format.
+      if (!columns && row.length !== 2 && row.length !== 3) continue;
+      const map = columns || { name: 0, number: row.length === 3 ? 1 : -1, team: row.length - 1 };
+      if (map.name < 0 || map.team < 0) continue;
+      const name = cleanCell(row[map.name]);
+      const team = cleanCell(row[map.team]);
+      if (!name || !team || /^\d+$/.test(name) || /^\d+$/.test(team)) continue;
+      const number = map.number < 0 ? null : jerseyNumber(cleanCell(row[map.number]));
+      parsed.push({ name, number, team });
     }
     return parsed;
+  }
+
+  async function parseExcelFile(file) {
+    if (typeof XLSX === "undefined") throw new Error("XLSX 库未加载，请刷新页面后重试。");
+    const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    if (!sheet) throw new Error("Excel 文件没有工作表。");
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", blankrows: false });
+    return parseRows(rows);
+  }
+
+  // Clipboard data: TSV from spreadsheets, CSV (including quoted commas), or space-separated fields.
+  function parsePastedText(text) {
+    const rows = text.split(/\r\n?|\n/).filter(line => line.trim()).map(line => {
+      if (line.includes("\t")) return line.split("\t");
+      if (/[,，]/.test(line)) return line.split(/[,，](?=(?:[^"]*"[^"]*")*[^"]*$)/);
+      const fields = line.trim().split(/\s{2,}/);
+      return fields.length > 1 ? fields : line.trim().split(/\s+/);
+    });
+    return parseRows(rows);
   }
 
   // Render player table
   function render(state, containerSelector) {
     const tbody = document.querySelector(`${containerSelector} tbody`);
     if (!tbody) return;
-    dedupe(state);
     const sorted = [...state.players].sort((a, b) => a.team_name.localeCompare(b.team_name, "zh-CN") || a.player_name.localeCompare(b.player_name, "zh-CN"));
     tbody.innerHTML = sorted.map((p) => `<tr>
-      <td>${p.player_name}</td><td>${p.jersey_number != null ? p.jersey_number : "-"}</td><td>${p.team_name}</td>
-      <td><button class="danger" data-action="remove-player" data-id="${p.id}">删除</button></td>
+      <td>${DomUtils.escapeHtml(p.player_name)}</td><td>${p.jersey_number != null ? Number(p.jersey_number) : "-"}</td><td>${DomUtils.escapeHtml(p.team_name)}</td>
+      <td><button class="danger" data-action="remove-player" data-id="${DomUtils.escapeHtml(p.id)}">删除</button></td>
     </tr>`).join("") || '<tr><td colspan="4" style="color:#94a3b8;">暂无球员数据</td></tr>';
   }
 
@@ -134,3 +126,5 @@ const PlayerPool = (() => {
 
   return { add, remove, dedupe, getByTeam, getTeams, parseExcelFile, parsePastedText, render, toCloudRows };
 })();
+
+if (typeof module !== "undefined" && module.exports) module.exports = PlayerPool;
