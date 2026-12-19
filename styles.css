@@ -144,7 +144,7 @@ textarea { width:100%; resize:vertical }
   display: flex;
   flex-direction: column;
   gap: 14px;
-  align-items: center;
+  align-items: stretch;
 }
 
 /* 轮次垂直排列 */

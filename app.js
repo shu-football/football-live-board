@@ -263,7 +263,7 @@ async function switchSeason(newSeason) {
     state.syncStatus = `正在加载 ${newSeason} 赛季…`;
     updateModeUI();
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 10000);
+    const timer = window.setTimeout(() => controller.abort(), 15000);
     try {
       await loadCloudData(controller.signal);
       if (request !== seasonRequest) return false;
@@ -642,10 +642,24 @@ function renderMatchMedia() {
   const dateFilter = document.querySelector("#mediaDateFilter");
   if (!gallery) return;
 
+  if (state.mode === "cloud" && state.mediaStatus === "idle" && !state.seasonLoading &&
+      !document.querySelector("#panel-media").classList.contains("hidden")) {
+    loadMatchMediaCloud();
+  }
+
   const filterDate = dateFilter.value;
   const filtered = state.matchMedia.filter(m => !filterDate || m.media_date === filterDate);
   if (filtered.length === 0) {
     emptyHint.style.display = "block";
+    emptyHint.textContent = "暂无上传的图片或视频。";
+    if (state.mode === "cloud" && state.mediaStatus === "loading") emptyHint.textContent = "正在读取比赛影像…";
+    if (state.mode === "cloud" && state.mediaStatus === "error") {
+      emptyHint.textContent = "影像暂时不可用。";
+      const retry = document.createElement("button");
+      retry.textContent = "重新加载";
+      retry.onclick = () => { state.mediaStatus = "idle"; renderMatchMedia(); };
+      emptyHint.append(retry);
+    }
     gallery.innerHTML = "";
   } else {
     emptyHint.style.display = "none";
@@ -771,14 +785,26 @@ async function deleteMatchMedia(mediaId) {
   renderMatchMedia();
 }
 
-async function loadMatchMediaCloud(signal, season = state.currentSeason) {
-  let query = state.supabase.from("match_media").select("*")
-    .eq("season", season).order("created_at", { ascending: false });
-  if (signal) query = query.abortSignal(signal);
-  const { data, error } = await query;
-  // Media is optional. An unavailable gallery must not hide the scoreboard.
-  if (error) return [];
-  return data || [];
+async function loadMatchMediaCloud() {
+  const request = seasonRequest, season = state.currentSeason;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  state.mediaStatus = "loading";
+  try {
+    const { data, error } = await state.supabase.from("match_media").select("*")
+      .eq("season", season).order("created_at", { ascending: false }).abortSignal(controller.signal);
+    if (request !== seasonRequest || state.mode !== "cloud") return;
+    if (error || !Array.isArray(data)) throw error || new Error("影像列表读取失败");
+    // An upload may have finished while the gallery request was still running.
+    const byId = new Map([...state.matchMedia, ...data].map(item => [item.id, item]));
+    state.matchMedia = [...byId.values()];
+    state.mediaStatus = "ready";
+    saveLocal();
+  } catch {
+    if (request !== seasonRequest || state.mode !== "cloud") return;
+    state.mediaStatus = "error";
+  } finally { clearTimeout(timer); }
+  renderMatchMedia();
 }
 
 function renderKnockoutInputs() {
@@ -976,17 +1002,14 @@ async function loadCloudData(signal) {
   const request = seasonRequest;
   const season = state.currentSeason;
   const withPlayers = ["owner", "admin"].includes(state.adminRole);
-  const [snapshot, media] = await Promise.all([
-    CloudSync.readSeasonSnapshot(state.supabase, season, signal, withPlayers),
-    loadMatchMediaCloud(signal, season)
-  ]);
+  const snapshot = await CloudSync.readSeasonSnapshot(state.supabase, season, signal, withPlayers);
   if (request !== seasonRequest || season !== state.currentSeason) return false;
   if (signal?.aborted) throw new Error("读取赛季超时");
   const data = CloudSync.seasonData(snapshot, season === "2026" ? CONFIG.knockoutMatches : []);
   // Never use the static sample as a writeable baseline for a blank cloud.
   const noHistory = season === "2026" && !data.matches.length && !data.knockoutMatches.length &&
     !data.scorers.length && !data.cards.length && !data.players.length;
-  Object.assign(state, data, { matchMedia: media, lastNoticeHash: data.cardRules.lastNoticeHash || "",
+  Object.assign(state, data, { matchMedia: [], mediaStatus: "idle", lastNoticeHash: data.cardRules.lastNoticeHash || "",
     syncStatus: noHistory ? "云端暂无该赛季比赛记录" : "" });
   cloudBaseline = withPlayers ? snapshot : null;
   normalizeState();
@@ -1169,7 +1192,7 @@ async function persistChanges(errorPrefix = "保存失败") {
 
 async function exportStandingsImage() {
   const wrapper = document.createElement("div");
-  wrapper.style.cssText = "position:fixed;left:-9999px;top:0;background:#fff;padding:24px 28px;font-family:'Microsoft YaHei',Arial,sans-serif;";
+  wrapper.style.cssText = "position:fixed;left:-9999px;top:0;width:1200px;background:#fff;padding:24px 28px;font-family:'Microsoft YaHei',Arial,sans-serif;";
   const title = `${state.currentSeason} 赛季 · 小组赛积分榜`;
   const dateStr = new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
 
@@ -1191,8 +1214,8 @@ async function exportStandingsImage() {
     }).join("");
     return `<div style="flex:1;min-width:340px;">
       <h3 style="margin:0 0 8px;font-size:17px;">${g} 组</h3>
-      <table style="border-collapse:collapse;font-size:14px;width:100%;">
-        <thead><tr style="background:#e8efff;">
+      <table style="border-collapse:collapse;font-size:14px;width:100%;overflow-wrap:anywhere;">
+        <thead style="white-space:nowrap;"><tr style="background:#e8efff;">
           <th style="padding:6px 14px;border:1px solid #d1d5db;">排名</th><th style="padding:6px 14px;border:1px solid #d1d5db;">队伍</th>
           <th style="padding:6px 10px;border:1px solid #d1d5db;">场次</th><th style="padding:6px 10px;border:1px solid #d1d5db;">胜</th>
           <th style="padding:6px 10px;border:1px solid #d1d5db;">平</th><th style="padding:6px 10px;border:1px solid #d1d5db;">负</th>
@@ -1315,19 +1338,15 @@ async function exportKnockoutImage() {
   if (!el) return;
   const clone = el.cloneNode(true);
   clone.style.cssText = "position:fixed;left:-9999px;top:0;background:#fff;padding:20px;font-family:'Microsoft YaHei',Arial,sans-serif;width:1100px;";
-  // Remove the export button and SVG from clone
-  const btn = clone.querySelector("button");
-  if (btn) btn.remove();
-  const svg = clone.querySelector("svg");
-  if (svg) svg.remove();
-  const title = document.createElement("h2");
+  clone.querySelector("button")?.remove();
+  clone.querySelector("svg")?.remove();
+  const title = clone.querySelector("h2");
   title.textContent = `${state.currentSeason} 赛季 · 淘汰赛对阵图`;
   title.style.cssText = "margin:0 0 16px;font-size:22px;";
-  clone.insertBefore(title, clone.firstChild);
   document.body.appendChild(clone);
 
   try {
-    const canvas = await html2canvas(clone, { scale: 2, backgroundColor: "#ffffff" });
+    const canvas = await html2canvas(clone, { scale: 2, backgroundColor: "#ffffff", windowWidth: 1200 });
     const link = document.createElement("a");
     const dateStr = new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
     link.download = `淘汰赛对阵图_${state.currentSeason}_${dateStr.replace(/\//g, "-")}.png`;
@@ -1889,21 +1908,27 @@ function bindEvents() {
     }
   });
 
-  bindIfExists("#exportStandingsBtn", "click", async () => {
-    await exportStandingsImage();
-  });
-
-  bindIfExists("#exportKnockoutBtn", "click", async () => {
-    await exportKnockoutImage();
-  });
-
-  bindIfExists("#exportScorersBtn", "click", async () => {
-    await exportScorersImage();
-  });
-
-  bindIfExists("#exportCardsBtn", "click", async () => {
-    await exportCardsImage();
-  });
+  for (const [button, render] of [
+    ["#exportStandingsBtn", exportStandingsImage], ["#exportKnockoutBtn", exportKnockoutImage],
+    ["#exportScorersBtn", exportScorersImage], ["#exportCardsBtn", exportCardsImage]
+  ]) {
+    bindIfExists(button, "click", async ({ currentTarget }) => {
+      if (state.seasonLoading || currentTarget.disabled) return;
+      const request = seasonRequest;
+      const label = currentTarget.textContent;
+      currentTarget.disabled = true;
+      currentTarget.textContent = "准备图片…";
+      try {
+        await DomUtils.loadTool("html2canvas");
+        if (request === seasonRequest && !state.seasonLoading) await render();
+      } catch (error) {
+        alert("导出失败：" + error.message);
+      } finally {
+        currentTarget.textContent = label;
+        currentTarget.disabled = false;
+      }
+    });
+  }
 
   bindIfExists("#generateSummaryBtn", "click", () => {
     const dateEl = document.querySelector("#summaryDate");
@@ -2227,7 +2252,7 @@ async function tryInitSupabase() {
     return;
   }
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+  let timeoutId = window.setTimeout(() => controller.abort(), 8000);
   try {
     state.supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
@@ -2240,6 +2265,9 @@ async function tryInitSupabase() {
     const { data, error } = await state.supabase.from("season_config")
       .select("season,group_a_teams,group_b_teams").abortSignal(controller.signal);
     if (error || !Array.isArray(data)) throw error || new Error("无法读取赛季列表");
+    // Give the season itself a full timeout after a slow initial connection.
+    window.clearTimeout(timeoutId);
+    timeoutId = window.setTimeout(() => controller.abort(), 15000);
     const configured = cleanSeasons(data.filter((c) => c.group_a_teams?.length && c.group_b_teams?.length).map((c) => c.season));
     state.currentSeason = requestedSeason() || configured.at(-1) || "2026";
     saveKnownSeasons(["2026", "2027", state.currentSeason, ...data.map((c) => c.season)]);

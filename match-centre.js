@@ -76,6 +76,7 @@ const MatchCentre = (() => {
     });
     if (scroll) document.querySelector(".tab-bar").scrollIntoView({block:"start"});
     if (tab === "knockout") scheduleKnockoutArrowDraw();
+    if (tab === "media") renderMatchMedia();
   }
 
   function ties() {

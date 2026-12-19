@@ -87,11 +87,11 @@ const PlayerPool = (() => {
   }
 
   async function parseExcelFile(file) {
-    if (typeof XLSX === "undefined") throw new Error("XLSX 库未加载，请刷新页面后重试。");
-    const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
+    const reader = typeof XLSX === "undefined" ? await DomUtils.loadTool("XLSX") : XLSX;
+    const wb = reader.read(await file.arrayBuffer(), { type: "array" });
     const sheet = wb.Sheets[wb.SheetNames[0]];
     if (!sheet) throw new Error("Excel 文件没有工作表。");
-    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", blankrows: false });
+    const rows = reader.utils.sheet_to_json(sheet, { header: 1, defval: "", blankrows: false });
     return parseRows(rows);
   }
 

@@ -245,6 +245,7 @@ test("boot selects the latest configured season rather than a newer empty draft"
   assert.equal(ctx.state.canEdit, false);
   assert.equal(ctx.state.matches.length, 36);
   assert.equal(ctx.server.reads.includes("players"), false);
+  assert.equal(ctx.server.reads.includes("match_media"), false);
   assert.deepEqual(ctx.server.writes, []);
   assert.equal(bootContext({}, "?season=2028").requestedSeason(), "2028");
   assert.equal(bootContext({}, "?season=invalid").requestedSeason(), null);
@@ -259,4 +260,15 @@ test("admin rights require a complete read; neither auth nor roster failure gran
     assert.equal(ctx.state.mode, failed === "players" ? "offline" : "cloud");
     assert.deepEqual(ctx.server.writes, []);
   }
+});
+
+test("late gallery responses cannot replace the next season's media", async () => {
+  const state = { mode: "cloud", currentSeason: "2026", supabase: fakeServer(fixture()), matchMedia: [] };
+  const ctx = handlers(["loadMatchMediaCloud"], { state, seasonRequest: 1, AbortController, setTimeout, clearTimeout });
+  const pending = ctx.loadMatchMediaCloud();
+  ctx.seasonRequest++;
+  Object.assign(state, { currentSeason: "2027", matchMedia: [{ id: "new" }], mediaStatus: "idle" });
+  await pending;
+  assert.deepEqual(state.matchMedia, [{ id: "new" }]);
+  assert.equal(state.mediaStatus, "idle");
 });
