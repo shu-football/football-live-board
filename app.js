@@ -5,6 +5,7 @@ function storageKey(season) { return `${STORAGE_KEY_PREFIX}_${season}`; }
 
 let listedSeasons;
 let seasonRequest = 0;
+let boardCloudClient = null;
 let cloudBaseline = null;
 
 function cleanSeasons(list) {
@@ -38,7 +39,6 @@ function migrateV3toV4() {
 // 2) 前端只放 anon key，不要放 service_role key
 const SUPABASE_URL = "https://ptazgpifirvgadacirxe.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_EEcva3sroZE2Nd_5irNJUA_b6QLCdPI";
-const ADMIN_EMAILS = ["w2564139064@163.com"]; // fallback for local mode
 
 const TEAM_ALIASES = {
   文体法: "文法体",
@@ -195,7 +195,8 @@ function loadLocal() {
   state.cardRules = { yellowThreshold: legacy ? 2 : 3 };
   try {
     const key = storageKey(year);
-    const raw = state.mode === "offline" ? localStorage.getItem(key + "_public") || localStorage.getItem(key) : localStorage.getItem(key);
+    // A practice draw or mock score can never stand in for published results.
+    const raw = localStorage.getItem(state.mode === "offline" ? key + "_public" : key);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (parsed.season && parsed.season !== year) return false;
@@ -245,7 +246,7 @@ function useOfflineSeason() {
   clearAdminSession();
   const cached = loadLocal();
   const source = cached ? "本机缓存，可能不是最新" : state.currentSeason === "2026" ? "历史资料，非实时赛果" : "暂无本机缓存";
-  state.syncStatus = `云端不可用 · 只读 · ${source}，请刷新重试`;
+  state.syncStatus = `云端不可用 · 只读 · ${source}`;
 }
 
 async function switchSeason(newSeason) {
@@ -255,6 +256,7 @@ async function switchSeason(newSeason) {
   }
   const request = ++seasonRequest;
   const changedSeason = state.currentSeason !== newSeason;
+  if (changedSeason) document.getElementById("cupNotice").hidden = true;
   cloudBaseline = null;
   state.currentSeason = newSeason;
   state.seasonLoading = true;
@@ -284,7 +286,7 @@ async function switchSeason(newSeason) {
     for (const id of ["playerForm", "scorerForm", "cardForm", "quickDeleteScorerForm", "quickDeleteCardForm", "mediaUploadForm"]) {
       document.getElementById(id)?.reset();
     }
-    for (const id of ["groupStartDate", "pastePlayersInput", "noticeInput", "excelFileInput", "importBackupInput"]) {
+    for (const id of ["groupStartDate", "planEnd", "planBlocked", "pastePlayersInput", "noticeInput", "excelFileInput", "importBackupInput"]) {
       const input = document.getElementById(id);
       if (input) input.value = "";
     }
@@ -359,7 +361,8 @@ function updateModeUI() {
   const adminManageResult = document.querySelector("#adminManageResult");
   const email = state.currentUserEmail || "";
   const isFullAdmin = state.canEdit && !state.isMediaOnly;
-  const label = state.isMediaOnly ? "媒体编辑模式" : "管理员模式";
+  const label = state.mode === "local" ? "本机演示" : state.isMediaOnly ? "媒体编辑" :
+    state.canManageAdmins ? "超级管理员" : "赛事管理员";
   badge.textContent = state.canEdit ? `${label} (${email})` : "只读浏览模式";
   backendStatus.textContent = state.syncStatus || (state.mode === "cloud" ? "已连接赛事数据库" : "本机演示");
   document.body.classList.toggle("is-admin", isFullAdmin);
@@ -369,11 +372,16 @@ function updateModeUI() {
   sync.textContent = state.syncStatus || "";
   if (state.mode === "offline") {
     const retry = document.createElement("button");
-    retry.textContent = "重新连接";
-    retry.onclick = () => window.location.reload();
+    retry.textContent = state.seasonLoading ? "连接中…" : "重新连接";
+    retry.disabled = state.seasonLoading;
+    retry.onclick = reconnectBoard;
     sync.append("　", retry);
   }
   document.querySelector("#adminLoginForm").hidden = state.mode !== "cloud";
+  document.querySelector("#refreshScores").hidden = !canRefreshScores();
+  ScoreFeed.sync();
+  document.querySelector("#staffPanel").hidden = !state.canManageAdmins || !isFullAdmin;
+  StaffInvites.sync();
   adminOnly.forEach((el) => el.classList.toggle("hidden", !isFullAdmin));
   mediaEditorOnly.forEach((el) => el.classList.toggle("hidden", !state.canEdit));
   if (adminManageForm) adminManageForm.classList.toggle("hidden", !state.canManageAdmins || !isFullAdmin);
@@ -401,14 +409,23 @@ function teamStats(groupCode) {
 
 function renderStandings(groupCode, selector) {
   const tbody = document.querySelector(selector);
+  const before = new Map();
+  if (tbody.dataset.season===state.currentSeason && !state.seasonLoading) {
+    tbody.querySelectorAll("[data-team]").forEach(button=>{
+      before.set(button.dataset.team,Number(button.closest("tr").cells[0].textContent));
+    });
+  }
+  tbody.dataset.season=state.currentSeason;
   const finished = isGroupComplete(groupCode);
   const rows = teamStats(groupCode);
   tbody.innerHTML = rows.map((r, i) => {
     const name = DomUtils.escapeHtml(r.team);
     const pending = r.pendingTie && finished;
     const rank = pending ? "待定" : (r.played || finished ? i + 1 : "–");
+    const delta=before.get(r.team)-rank;
+    const shift=delta ? ' class="rank-move '+(delta>0?"up":"down")+'" data-shift="'+(delta>0?"↑":"↓")+Math.abs(delta)+'" aria-label="第 '+rank+' 名，'+(delta>0?"上升":"下降")+Math.abs(delta)+' 位"' : "";
     return `<tr class="${i < 4 && r.played && !pending ? "qualify" : ""}">
-    <td>${rank}</td><td><button class="team-link" data-team="${name}">${name}</button></td>
+    <td${shift}>${rank}</td><td><button class="team-link" data-team="${name}">${Cup.crest(r.team)}${name}</button></td>
     <td>${r.played}</td><td>${r.win}</td><td>${r.draw}</td><td>${r.lose}</td>
     <td>${r.gf}</td><td>${r.ga}</td><td>${r.gd > 0 ? "+" : ""}${r.gd}</td><td>${r.points}</td>
     </tr>`;
@@ -464,118 +481,18 @@ function resolveKnockoutTeam(fromRef, seeds = qualifiedSeeds(), previousRound) {
   return teams.home && teams.away ? teams[result[ref[2]]] : null;
 }
 
-function setTextIfExists(selectorOrEl, text) {
-  const el = typeof selectorOrEl === "string" ? document.querySelector(selectorOrEl) : selectorOrEl;
-  if (el) el.textContent = text;
-}
-
 function knockoutSource(match, side) {
   if (match[side + "Seed"]) return match[side + "Seed"];
   return String(match[side + "From"] || "—").replace(/^\d{4}-/, "").replace(/-winner$/, "胜").replace(/-loser$/, "负");
 }
 
 function renderKnockout() {
-  const seeds = qualifiedSeeds();
-  // Repaint every slot on season changes, even when the next season has no fixtures.
-  const defaults = ScheduleUtils.generateKnockoutBracket(state.currentSeason);
-  defaults.forEach(slot => {
-    const key = slot.id.replace(/^\d{4}-/, "");
-    const match = state.knockoutMatches.find(m => m.id === key || m.id === slot.id);
-    const rowId = key.toLowerCase();
-    const teams = match ? getKnockoutMatchTeams(match.id, seeds) : {};
-    const ready = !!(teams.home && teams.away);
-    const result = ready ? getMatchWinner(match) : null;
-    const card = document.querySelector(`#${rowId}-home`)?.closest(".match-card");
-    card?.classList.toggle("ko-ready", ready && !result);
-    card?.classList.toggle("ko-done", !!result);
-    ["home", "away"].forEach((side, index) => {
-      const row = document.querySelector(`#${rowId}-${side}`);
-      if (!row) return;
-      setTextIfExists(row.querySelector(".ko-seed"), knockoutSource(match || slot, side));
-      setTextIfExists(row.querySelector(".ko-team-name"), teams[side] || "待定");
-      let score = "—";
-      if (ready && ScheduleUtils.validScore(match.score)) {
-        score = String(match.score[index]);
-        if (match.score[0] === match.score[1] && ScheduleUtils.validScore(match.penalty)) {
-          score += `(${match.penalty[index]})`;
-        }
-      }
-      setTextIfExists(row.querySelector(".ko-score"), score);
-      row.classList.toggle("ko-winner", result?.winner === side);
-    });
-    if (key === "Final" || key === "Third") {
-      setTextIfExists(key === "Final" ? "#teamChampion" : "#teamThirdPlace", result ? teams[result.winner] : "—");
-    }
-  });
+  Finals.bracket();
+  scheduleKnockoutArrowDraw();
 }
 
 function drawKnockoutArrows() {
-  const root = document.querySelector("#knockoutSection");
-  const svg = document.querySelector("#knockoutSvg");
-  if (!root || !svg) return;
-
-  // 小屏先不要画连接线，避免布局变化造成错位
-  try {
-    if (window.matchMedia && window.matchMedia("(max-width: 980px)").matches) return;
-  } catch (_) {}
-
-  const qf1 = document.querySelector(".qf1");
-  const qf2 = document.querySelector(".qf2");
-  const qf3 = document.querySelector(".qf3");
-  const qf4 = document.querySelector(".qf4");
-  const sf1 = document.querySelector(".sf1");
-  const sf2 = document.querySelector(".sf2");
-  const finalCard = document.querySelector("#knockoutFinalCard");
-  if (!qf1 || !qf2 || !qf3 || !qf4 || !sf1 || !sf2 || !finalCard) return;
-
-  const rootRect = root.getBoundingClientRect();
-  const w = Math.max(1, Math.round(rootRect.width));
-  const h = Math.max(1, Math.round(rootRect.height));
-
-  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  svg.setAttribute("width", w);
-  svg.setAttribute("height", h);
-
-  // 清空并重建（简单可靠）
-  svg.innerHTML = `
-    <defs>
-      <marker id="knArrowHead" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto">
-        <path d="M 0 0 L 10 5 L 0 10 z" fill="#cbd5e1"></path>
-      </marker>
-    </defs>
-  `;
-
-  const NS = "http://www.w3.org/2000/svg";
-  const mkPath = (fromEl, toEl) => {
-    const fromRect = fromEl.getBoundingClientRect();
-    const toRect = toEl.getBoundingClientRect();
-
-    const fromX = (fromRect.left - rootRect.left) + fromRect.width / 2;
-    const toX = (toRect.left - rootRect.left) + toRect.width / 2;
-
-    const toAbove = toRect.top < fromRect.top;
-    const startY = toAbove ? fromRect.top - rootRect.top : fromRect.bottom - rootRect.top;
-    const endY = toAbove ? toRect.bottom - rootRect.top : toRect.top - rootRect.top;
-
-    const dir = toAbove ? -1 : 1;
-    const c1Y = startY + 40 * dir;
-    const c2Y = endY - 40 * dir;
-
-    const p = document.createElementNS(NS, "path");
-    p.setAttribute("d", `M ${fromX} ${startY} C ${fromX} ${c1Y}, ${toX} ${c2Y}, ${toX} ${endY}`);
-    p.setAttribute("fill", "none");
-    p.setAttribute("stroke", "#cbd5e1");
-    p.setAttribute("stroke-width", "2");
-    p.setAttribute("marker-end", "url(#knArrowHead)");
-    svg.appendChild(p);
-  };
-
-  mkPath(qf1, sf1);
-  mkPath(qf2, sf1);
-  mkPath(qf3, sf2);
-  mkPath(qf4, sf2);
-  mkPath(sf1, finalCard);
-  mkPath(sf2, finalCard);
+  Finals.connect();
 }
 
 let knockoutArrowFrame = null;
@@ -592,8 +509,11 @@ function matchDateEditor(match, knockout = false) {
   const prefix = knockout ? "ko-" : "";
   const id = DomUtils.escapeHtml(match.id);
   const year = DomUtils.escapeHtml(state.currentSeason);
+  const slot = state.cardRules.fixtures?.[match.id] || {};
   return `<div class="match-date-editor">
     <input type="date" class="match-date-input" id="${prefix}date-${id}" aria-label="比赛日期" min="${year}-01-01" max="${year}-12-31" value="${DomUtils.escapeHtml(match.date || "")}" />
+    <input type="time" id="slot-time-${id}" aria-label="开球时间" value="${DomUtils.escapeHtml(slot.time||"")}" />
+    <input id="slot-venue-${id}" aria-label="场地" maxlength="30" placeholder="场地" value="${DomUtils.escapeHtml(slot.venue||"")}" />
     <button type="button" class="secondary" data-action="save-${prefix}date" data-id="${id}">改期</button>
   </div>`;
 }
@@ -609,14 +529,15 @@ function scoreInputs(match, disabled, knockout = false) {
         value="${ScheduleUtils.validScore(score) ? score[index] : ""}" ${disabled ? "disabled" : ""} />`;
     }).join("");
   }
-  return pair(match.score, false) + (knockout ? pair(match.penalty, true) : "");
+  const suggested=match.score ?? state.cardRules.fixtures?.[match.id]?.live?.score;
+  return pair(suggested, false) + (knockout ? pair(match.penalty, true) : "");
 }
 
 function renderMatches() {
   const container = document.querySelector("#matchInputList");
   const rows = [...state.matches].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   const editable = state.canEdit && !state.isMediaOnly;
-  const locked = state.knockoutMatches.some(m => Array.isArray(m.score));
+  const locked = state.knockoutMatches.some(m => Array.isArray(m.score)||state.cardRules.fixtures?.[m.id]?.live);
   container.innerHTML = rows.map(m => {
     const played = ScheduleUtils.validScore(m.score);
     const id = DomUtils.escapeHtml(m.id);
@@ -627,7 +548,7 @@ function renderMatches() {
     return `<div class="match-row">
       ${matchDateEditor(m)}<div>第${Number(m.round) || 0}轮 ${DomUtils.escapeHtml(m.group)}组</div><div>${DomUtils.escapeHtml(m.home)} vs ${DomUtils.escapeHtml(m.away)}</div>
       ${scoreInputs(m, !editable || locked)}
-      <div>${ops} <span class="${played ? "tag-played" : "tag-pending"}">${played ? "已录入" : "未开赛"}</span></div>
+      <div>${ops} ${editable && (played || !locked) ? `<button class="secondary" data-record="${id}">${played?"事件":"临时比分"}</button>`:""} <span class="${played ? "tag-played" : "tag-pending"}">${played ? "已录入" : state.cardRules.fixtures?.[m.id]?.live?"进行中":"未开赛"}</span></div>
     </div>`;
   }).join("");
 }
@@ -823,22 +744,29 @@ function renderKnockoutInputs() {
       ? `<button data-action="save-ko" data-id="${id}" ${ready ? "" : "disabled"}>保存</button>
          <button class="secondary" data-action="clear-ko" data-id="${id}" ${played ? "" : "disabled"}>清除</button>`
       : "<span>只读</span>";
-    const status = !ready ? "对阵待定" : played ? "已录入" : "未开赛";
+    const status = !ready ? "对阵待定" : played ? "已录入" : state.cardRules.fixtures?.[m.id]?.live?"进行中":"未开赛";
     return `<div class="match-row ko-input-row">
       <div class="ko-label">${labels[m.round] || "淘汰赛"} · ${DomUtils.escapeHtml(m.id.replace(/^\d{4}-/, ""))}${matchDateEditor(m, true)}</div>
       <div class="ko-teams"><span>${DomUtils.escapeHtml(home || knockoutSource(m, "home"))}</span><span class="vs">vs</span><span>${DomUtils.escapeHtml(away || knockoutSource(m, "away"))}</span></div>
       ${scoreInputs(m, !editable || !ready, true)}
-      <div>${ops} <span class="${played ? "tag-played" : "tag-pending"}">${status}</span></div>
+      <div>${ops} ${editable && ready ? `<button class="secondary" data-record="${id}">${played?"事件":"临时比分"}</button>`:""} <span class="${played ? "tag-played" : "tag-pending"}">${status}</span></div>
     </div>`;
   }).join("");
 }
 
+function statSource(row, kind) {
+  if (!state.canEdit) return "-";
+  if (!row.manual) return '<span class="hint">来自比赛</span>';
+  const action = row.linked.length ? "仅删手工" : "删除";
+  return '<button class="danger" data-action="remove-'+kind+'" data-id="'+DomUtils.escapeHtml(row.id)+'">'+action+'</button>';
+}
+
 function renderScorers() {
   const tbody = document.querySelector("#scorersTable tbody");
-  const sorted = [...state.scorers].sort((a, b) => b.goals - a.goals || a.team.localeCompare(b.team, "zh-CN") || a.player.localeCompare(b.player, "zh-CN"));
+  const sorted = SeasonStats.current().scorers;
   tbody.innerHTML = sorted.map((s, i) => `<tr>
     <td>${i + 1}</td><td>${DomUtils.escapeHtml(s.player)}</td><td>${DomUtils.escapeHtml(s.team)}</td><td>${Number(s.goals) || 0}</td>
-    <td>${state.canEdit ? `<button class="danger" data-action="remove-scorer" data-id="${DomUtils.escapeHtml(s.id)}">删除</button>` : "-"}</td>
+    <td>${statSource(s,"scorer")}</td>
   </tr>`).join("");
 }
 
@@ -846,7 +774,7 @@ function renderCards() {
   const tbody = document.querySelector("#cardsTable tbody");
   const threshold = state.cardRules?.yellowThreshold || 2;
   const is2026 = state.currentSeason === "2026";
-  const sorted = [...state.cards].sort((a, b) => b.red - a.red || b.yellow - a.yellow || a.player.localeCompare(b.player, "zh-CN"));
+  const sorted = SeasonStats.current().cards;
   tbody.innerHTML = sorted.map((c, i) => {
     let statusText;
     let rowClass = "";
@@ -874,13 +802,13 @@ function renderCards() {
     }
     return `<tr class="${rowClass}">
       <td>${i + 1}</td><td>${DomUtils.escapeHtml(c.player)}</td><td>${DomUtils.escapeHtml(c.team)}</td><td>${Number(c.yellow) || 0}</td><td>${Number(c.red) || 0}</td><td>${DomUtils.escapeHtml(statusText)}</td>
-      <td>${state.canEdit ? `<button class="danger" data-action="remove-card" data-id="${DomUtils.escapeHtml(c.id)}">删除</button>` : "-"}</td>
+      <td>${statSource(c,"card")}</td>
     </tr>`;
   }).join("");
 }
 
 function pendingReds(card) {
-  return Math.max(0, card.red - (state.cardRules?.servedReds?.[card.id] || 0));
+  return Math.max(0, card.red - (state.cardRules?.servedReds?.[card.id] || 0) - (card.servedEventReds || 0));
 }
 
 // Auto-update suspension flags based on yellow count vs threshold
@@ -895,24 +823,8 @@ function autoUpdateSuspensions() {
 
 // Clear suspensions for players whose teams just played
 // Only active for new seasons (2027+), not 2026
-function clearSuspensionsForTeams(homeTeam, awayTeam) {
-  if (state.currentSeason === "2026") return false;
-  const threshold = state.cardRules?.yellowThreshold || 2;
-  let changed = false;
-  state.cards.forEach((c) => {
-    if (c.team !== homeTeam && c.team !== awayTeam) return;
-    if (pendingReds(c)) {
-      const served = state.cardRules.servedReds ||= {};
-      served[c.id] = (served[c.id] || 0) + 1;
-      changed = true;
-    }
-    if (c.suspended) {
-      c.suspended = false;
-      c.yellow = Math.max(0, c.yellow - threshold);
-      changed = true;
-    }
-  });
-  return changed;
+function clearSuspensionsForTeams(homeTeam, awayTeam, fixtureId) {
+  return SeasonStats.serve(state, MatchCentre.games(), [homeTeam,awayTeam], fixtureId);
 }
 
 function populateTeamSelects() {
@@ -946,6 +858,7 @@ function renderAll() {
   renderAdminUsers();
   renderPlayerPool();
   renderSeasonConfigLists();
+  RosterReview.actions();
   renderCardRulesUI();
   renderMatchMedia();
   updateModeUI();
@@ -955,17 +868,44 @@ function renderAdminUsers() {
   const tbody = document.querySelector("#adminUsersTable tbody");
   if (!tbody) return;
   const rows = [...state.adminUsers].sort((a, b) => a.email.localeCompare(b.email, "zh-CN"));
-  const roleLabel = { owner: "超级管理员", admin: "管理员", media_editor: "媒体编辑" };
+  const roleLabel = { owner: "超级管理员", admin: "赛事管理员", media_editor: "媒体编辑" };
   tbody.innerHTML = rows.map((u) => {
-    const isSelf = u.email === state.currentUserEmail;
+    const protectedAccount = u.role === "owner" || u.email.toLowerCase() === state.currentUserEmail.toLowerCase();
     const action = u.is_active ? "禁用" : "启用";
     return `<tr>
       <td>${DomUtils.escapeHtml(u.email)}</td>
       <td>${DomUtils.escapeHtml(roleLabel[u.role] || u.role || "管理员")}</td>
       <td>${u.is_active ? "启用" : "禁用"}</td>
-      <td><button data-action="toggle-admin" data-email="${DomUtils.escapeHtml(u.email)}" ${isSelf || !state.canManageAdmins ? "disabled" : ""}>${action}</button></td>
+      <td><button data-action="toggle-admin" data-email="${DomUtils.escapeHtml(u.email)}" ${protectedAccount || !state.canManageAdmins ? "disabled" : ""}>${action}</button></td>
     </tr>`;
   }).join("");
+}
+
+// UI guard for accidental self-demotion. The database still enforces who may write.
+async function changeStaff(email, role, active, existing) {
+  const allowed = ["admin","media_editor"];
+  if (typeof email !== "string" || !/^[^@\s]+@[^@\s]+$/.test(email)) throw new Error("请核对登录邮箱。");
+  if (state.mode !== "cloud" || !state.canManageAdmins || state.adminRole !== "owner" ||
+      !state.currentUserEmail || !email || !allowed.includes(role) ||
+      email.toLowerCase() === state.currentUserEmail.toLowerCase() ||
+      (existing && (!allowed.includes(existing.role) || existing.email !== email))) {
+    throw new Error("不能修改本人、超级管理员或未识别角色的权限。");
+  }
+  if (existing?.role === role && existing.is_active === active) throw new Error("权限未变化。");
+  const title = role === "admin" ? "赛事管理员" : "媒体编辑";
+  if (!window.confirm(`确认${active ? "授权" : "禁用"} ${email} 的${title}权限？`)) return false;
+  const table = state.supabase.from("admin_users");
+  const op = existing ? table.update({role, is_active:active}).eq("email",email)
+    .eq("role",existing.role).eq("is_active",existing.is_active)
+    : table.insert({email,role,is_active:active});
+  const {data,error}=await op.select("email,role,is_active").maybeSingle();
+  if (error || data?.email !== email || data.role !== role || data.is_active !== active) {
+    throw new Error("无法确认本次授权，名单可能已变动。请刷新后核对。");
+  }
+  if (!state.canManageAdmins) return false;
+  await loadAdminUsers();
+  renderAdminUsers();
+  return true;
 }
 
 function bindIfExists(selector, eventName, handler) {
@@ -1012,6 +952,7 @@ async function loadCloudData(signal) {
   Object.assign(state, data, { matchMedia: [], mediaStatus: "idle", lastNoticeHash: data.cardRules.lastNoticeHash || "",
     syncStatus: noHistory ? "云端暂无该赛季比赛记录" : "" });
   cloudBaseline = withPlayers ? snapshot : null;
+  if (!withPlayers) ScoreFeed.accept(snapshot);
   normalizeState();
   saveLocal();
   return true;
@@ -1070,12 +1011,33 @@ function parseNotice(raw) {
   }));
   const keyToId = Object.fromEntries(state.matches.map((m) => [`${normalizeTeamName(m.home)}|${normalizeTeamName(m.away)}`, m.id]));
 
+  // Reject the whole notice before processing any rows, including earlier dates.
+  // A forced re-parse bypasses the text hash only, not a live fixture or its log.
+  const matchRe = /(?:[东南西北]\S+\s+)?([^\s:，,。]+?)\s*:\s*([^\s:，,。]+?)\s+(\d+)\s*:\s*(\d+)/g;
+  for (const sec of sections) {
+    if (!ScheduleUtils.isMatchDate(sec.date,state.currentSeason)) return "公告日期无效："+sec.date;
+    sec.scores=[...sec.content.matchAll(matchRe)];
+    const pairs=new Set();
+    for (const [,home,away,a,b] of sec.scores) {
+      if (!ScheduleUtils.validScore([Number(a),Number(b)])) return "请核对公告中的比分。";
+      const left=normalizeTeamName(home),right=normalizeTeamName(away);
+      pairs.add(keyToId[left+"|"+right]||keyToId[right+"|"+left]);
+    }
+    const named=new Set(sec.content.split(/[\n/]/).flatMap(line=>line.split(":").slice(0,-1).map(normalizeTeamName)));
+    for (const game of state.matches) {
+      const slot=state.cardRules.fixtures?.[game.id];
+      if (!slot?.live && !slot?.events?.length) continue;
+      const namedOnDate=game.date===sec.date&&[game.home,game.away].some(t=>named.has(normalizeTeamName(t)));
+      if (pairs.has(game.id)||namedOnDate) {
+        return game.home+" vs "+game.away+" 已有直播或比赛事件。请在本场详情核对，移除公告中该场内容后再导入。";
+      }
+    }
+  }
   sections.forEach((sec) => {
     // --- 比分行 ---
     // 格式：队名A:队名B  比分  [队名A胜/队名B胜/平]  例：计算机:机自  0 : 2  机自胜
     // 支持场地前缀如"南二  "、"北一  "，以及比分中间的空格如"0 : 2"
-    const matchRe = /(?:[东南西北]\S+\s+)?([^\s:，,。]+?)\s*:\s*([^\s:，,。]+?)\s+(\d+)\s*:\s*(\d+)/g;
-    [...sec.content.matchAll(matchRe)].forEach((x) => {
+    sec.scores.forEach((x) => {
       const teamA = normalizeTeamName(x[1]);
       const teamB = normalizeTeamName(x[2]);
       const id = keyToId[`${teamA}|${teamB}`] || keyToId[`${teamB}|${teamA}`];
@@ -1245,7 +1207,7 @@ async function exportStandingsImage() {
 }
 
 async function exportScorersImage() {
-  const sorted = [...state.scorers].sort((a, b) => b.goals - a.goals || a.team.localeCompare(b.team, "zh-CN") || a.player.localeCompare(b.player, "zh-CN"));
+  const sorted = SeasonStats.current().scorers;
   if (sorted.length === 0) return alert("射手榜暂无数据。");
 
   const wrapper = document.createElement("div");
@@ -1287,7 +1249,7 @@ async function exportScorersImage() {
 }
 
 async function exportCardsImage() {
-  const sorted = [...state.cards].sort((a, b) => b.red - a.red || b.yellow - a.yellow || a.player.localeCompare(b.player, "zh-CN"));
+  const sorted = SeasonStats.current().cards;
   if (sorted.length === 0) return alert("红黄牌榜暂无数据。");
 
   const wrapper = document.createElement("div");
@@ -1333,30 +1295,6 @@ async function exportCardsImage() {
   document.body.removeChild(wrapper);
 }
 
-async function exportKnockoutImage() {
-  const el = document.querySelector("#knockoutSection");
-  if (!el) return;
-  const clone = el.cloneNode(true);
-  clone.style.cssText = "position:fixed;left:-9999px;top:0;background:#fff;padding:20px;font-family:'Microsoft YaHei',Arial,sans-serif;width:1100px;";
-  clone.querySelector("button")?.remove();
-  clone.querySelector("svg")?.remove();
-  const title = clone.querySelector("h2");
-  title.textContent = `${state.currentSeason} 赛季 · 淘汰赛对阵图`;
-  title.style.cssText = "margin:0 0 16px;font-size:22px;";
-  document.body.appendChild(clone);
-
-  try {
-    const canvas = await html2canvas(clone, { scale: 2, backgroundColor: "#ffffff", windowWidth: 1200 });
-    const link = document.createElement("a");
-    const dateStr = new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
-    link.download = `淘汰赛对阵图_${state.currentSeason}_${dateStr.replace(/\//g, "-")}.png`;
-    link.href = canvas.toDataURL("image/png");
-    link.click();
-  } catch (err) {
-    alert("导出失败：" + err.message);
-  }
-  document.body.removeChild(clone);
-}
 
 function generateMatchSummary(dateStr) {
   const games = MatchCentre.games().filter(m => m.date === dateStr && m.played);
@@ -1455,7 +1393,10 @@ function updatePlayerDatalist(teamSelectId, datalistId) {
   if (!datalist) return;
   if (!team) { datalist.innerHTML = ""; return; }
   const players = PlayerPool.getByTeam(state, team);
-  datalist.innerHTML = players.map((p) => `<option value="${DomUtils.escapeHtml(p.player_name)}">`).join("");
+  datalist.innerHTML = players.map(p=>{
+    const name=PlayerPool.displayName(state,p);
+    return `<option value="${DomUtils.escapeHtml(name)}" label="${p.jersey_number==null?"":Number(p.jersey_number)+" 号"}">`;
+  }).join("");
 }
 
 function renderPlayerPool() {
@@ -1485,29 +1426,40 @@ async function importPlayers(source) {
   }
   result.textContent = "正在解析名单…";
   try {
-    const rows = pasted ? PlayerPool.parsePastedText(source) : await PlayerPool.parseExcelFile(source);
+    const parsed = pasted ? PlayerPool.parsePastedText(source) : await PlayerPool.parseExcelFile(source,true);
+    const preview = !Array.isArray(parsed);
+    let rows=preview ? parsed.entries : parsed;
     if (request !== seasonRequest || state.seasonLoading || state.cloudSaving || !mustAdmin()) return false;
     if (!rows.length) {
-      result.textContent = "没有识别到球员。请核对首张工作表，至少提供姓名和球队两列，球衣号码可空。";
+      result.textContent = "没有识别到球员。请检查姓名列，队名可写在球队列或工作表名中。" + (parsed.notes?.slice(0,4).join("；") || "");
       return false;
+    }
+    const original=state.players.slice();
+    const total=rows.length;
+    if (preview) {
+      rows=await RosterReview.review(parsed);
+      if (request !== seasonRequest || !mustAdmin()) return false;
+      if (!rows) { result.textContent="已取消导入。"; return false; }
     }
     const teams = new Set([...state.groupATeams, ...state.groupBTeams]);
     const unknown = [...new Set(rows.map(r => r.team).filter(t => teams.size && !teams.has(t)))];
     const note = unknown.length ? `\n下列队名与分组不一致：${unknown.join("、")}。请先核对，或确认保留原队名。` : "";
-    if (!window.confirm(`${state.currentSeason} 赛季识别到 ${rows.length} 条球员记录。同队同名跳过，保留已有号码。${note}\n确定导入？`)) {
+    const consent = state.mode === "cloud" ? "\n队名、姓名和球衣号将保存到云端，可能被公开读取。请确认有权上传。" : "";
+    if (!preview && !window.confirm(`${state.currentSeason} 赛季识别到 ${rows.length} 条球员记录。同队同名跳过，保留已有号码。${note}${consent}\n确定导入？`)) {
       result.textContent = "已取消导入。";
       return false;
     }
-    const count = rows.filter(r => PlayerPool.add(state, r.name, r.number, r.team)).length;
+    const count = rows.filter(r => PlayerPool.add(state, r.name, r.number, r.team, r.separate)).length;
     if (!count) {
       result.textContent = "未新增球员，名单中的同队同名记录已存在。";
       return false;
     }
     if (!await persistChanges("导入球员失败")) {
+      if (request===seasonRequest && state.mode==="local") { state.players=original; renderPlayerPool(); }
       result.textContent = "导入未确认，请刷新后核对球员库。";
       return false;
     }
-    result.textContent = `已新增 ${count} 名球员，跳过 ${rows.length - count} 条重复记录。`;
+    result.textContent = `已新增 ${count} 名球员，跳过 ${total - count} 条记录。球员库共 ${PlayerPool.getTeams(state).length} 队、${state.players.length} 人。`;
     return true;
   } catch (error) {
     if (request === seasonRequest) result.textContent = `导入失败：${error.message}`;
@@ -1541,7 +1493,7 @@ function renderSeasonConfigLists() {
 }
 
 function canChangeGroupResults() {
-  if (!state.knockoutMatches.some(m => Array.isArray(m.score))) return true;
+  if (!state.knockoutMatches.some(m => Array.isArray(m.score)||state.cardRules.fixtures?.[m.id]?.live)) return true;
   alert("淘汰赛已有比分，不能更改小组赛结果。请先核实并从后往前清除相关淘汰赛比分。");
   return false;
 }
@@ -1611,8 +1563,13 @@ async function handleFixtureAction(event, knockout) {
   const dateField = document.getElementById((knockout ? "ko-date-" : "date-") + id);
   const date = dateField?.value || "";
   const dateChanged = !clearing && date !== (match.date || "");
-  if (changeDate || dateChanged) {
-    const error = validateFixtureDate(match, date, knockout);
+  const slot = state.cardRules.fixtures?.[id] || {};
+  const time = document.getElementById("slot-time-"+id)?.value || "";
+  const venue = document.getElementById("slot-venue-"+id)?.value.trim() || "";
+  const slotChanged = !clearing && (time !== (slot.time||"") || venue !== (slot.venue||""));
+  if (changeDate || dateChanged || slotChanged) {
+    const error = validateFixtureDate(match, date, knockout) || PitchPlan.checkSlot([...state.matches, ...state.knockoutMatches],
+      state.cardRules.fixtures || {}, id, date, time, venue, state.cardRules.minRestDays);
     if (error) return alert(error);
   }
   if (!changeDate) {
@@ -1625,23 +1582,31 @@ async function handleFixtureAction(event, knockout) {
     const changed = String(match.score || "") !== String(next.score || "") ||
       (knockout && String(match.penalty || "") !== String(next.penalty || ""));
     if (changed && knockout && getMatchWinner(match)?.winner !== getMatchWinner(next)?.winner &&
-        state.knockoutMatches.some(m => knockoutDependsOn(m, id) && Array.isArray(m.score))) {
+        state.knockoutMatches.some(m => knockoutDependsOn(m, id) && (Array.isArray(m.score)||state.cardRules.fixtures?.[m.id]?.live))) {
       return alert("后续比赛已有比分，请先核实并清除对应的后续赛果，再改变晋级队伍。");
     }
     if (changed && played && !window.confirm(`确定${clearing ? "清除" : "更改"} ${teams.home || knockoutSource(match, "home")} vs ${teams.away || knockoutSource(match, "away")} 的原比分 ${match.score.join(":")} 吗？`)) return;
+    if (changed && slot.events?.length && MatchLog.exceeds(slot.events,next.score)) return alert("比分与本场记录不符。请先核对本场事件。");
+    if (saving && slot.live && !played &&
+        !window.confirm("确定以 "+next.score.join(" : ")+" 作为完场比分？保存后将更新积分或晋级，并结束直播。")) return;
     if (changed) {
+      if (saving && slot.live) delete slot.live;
       match.score = next.score;
       if (knockout) match.penalty = next.penalty;
-      if (!played && saving) clearSuspensionsForTeams(teams.home, teams.away);
+      if (!played && saving) clearSuspensionsForTeams(teams.home, teams.away, id);
     }
-    if (!changed && !dateChanged) return;
+    if (!changed && !dateChanged && !slotChanged) return;
   }
   if (dateChanged) {
     match.date = date;
     const base = (knockout ? state.knockoutSchedule : state.matchSchedule).find(m => m.id === id);
     if (base) base.date = date;
   }
-  if (!changeDate || dateChanged) await persistChanges(changeDate ? "改期失败" : "保存比分失败");
+  if (slotChanged) {
+    state.cardRules.fixtures ??= {};
+    state.cardRules.fixtures[id] = {...slot, time, venue};
+  }
+  if (!changeDate || dateChanged || slotChanged) await persistChanges(changeDate ? "改期失败" : "保存比分失败");
 }
 
 function bindEvents() {
@@ -1683,6 +1648,7 @@ function bindEvents() {
   });
 
   // --- Player pool events ---
+  bindIfExists("#pickRoster", "click", () => document.getElementById("excelFileInput").click());
   bindIfExists("#playerForm", "submit", async e => {
     e.preventDefault();
     if (!mustAdmin() || state.cloudSaving || state.seasonLoading) return;
@@ -1690,7 +1656,8 @@ function bindEvents() {
     const number = document.querySelector("#newPlayerNumber");
     const team = document.querySelector("#newPlayerTeam").value;
     if (!name.value.trim() || !team) return alert("请输入姓名和队伍。");
-    if (number.value && !/^\d{1,2}$/.test(number.value)) return alert("球衣号码须为 0 至 99 的整数，或留空。");
+    if (number.value && !/^\d{1,3}$/.test(number.value)) return alert("请输入 0 至 999 的球衣号码，或留空。");
+    if (state.mode === "cloud" && !window.confirm("队名、姓名和球衣号将保存到云端，可能被公开读取。确认有权上传并继续？")) return;
     if (!PlayerPool.add(state, name.value, number.value, team)) return alert("该队已有同名球员，未重复添加。");
     if (!await persistChanges("保存球员失败")) return;
     name.value = "";
@@ -1740,15 +1707,16 @@ function bindEvents() {
   });
 
   // --- Season config events ---
-  bindIfExists("#generateScheduleBtn", "click", async () => {
+  async function createSchedule(smart) {
     if (!mustAdmin()) return;
     const readGroup = selector => document.querySelector(selector).value.split(/\r?\n/).map(t => t.trim()).filter(Boolean);
     const teamsA = readGroup("#teamNamesInputA");
     const teamsB = readGroup("#teamNamesInputB");
-    const problem = ScheduleUtils.validateGroups(teamsA, teamsB);
+    const problem = ScheduleUtils.validateCup(teamsA, teamsB);
     if (problem) return alert(problem);
     if (state.matches.some(m => Array.isArray(m.score)) || state.knockoutMatches.some(m => Array.isArray(m.score)) ||
-        state.scorers.length || state.cards.length) {
+        state.scorers.length || state.cards.length ||
+        Object.values(state.cardRules.fixtures || {}).some(slot=>slot.live || slot.events?.length)) {
       return alert("本赛季已有比赛记录，不能直接重新生成。调整日期请使用单场改期，新一届请新建赛季。");
     }
     const teams = new Set([...teamsA, ...teamsB]);
@@ -1756,18 +1724,28 @@ function bindEvents() {
     const startDate = document.querySelector("#groupStartDate").value || `${state.currentSeason}-03-23`;
     if (!ScheduleUtils.isMatchDate(startDate, state.currentSeason)) return alert("请选择本赛季内有效的开赛日期。");
 
-    const matches = [
+    let prepared;
+    if (smart) {
+      const season = state.currentSeason;
+      try { prepared = await PitchPlan.preview(season, teamsA, teamsB, startDate); }
+      catch (err) { return alert(err.message); }
+      if (!prepared || state.currentSeason !== season || !mustAdmin()) return;
+    }
+    const matches = prepared?.matches || [
       ...ScheduleUtils.generateRoundRobin(teamsA, "A", state.currentSeason, startDate),
       ...ScheduleUtils.generateRoundRobin(teamsB, "B", state.currentSeason, startDate)
     ];
     if (matches.some(m => !ScheduleUtils.isMatchDate(m.date, state.currentSeason))) return alert("排赛日期超出本赛季，请提前开赛日期。");
     const msg = `即将生成 ${state.currentSeason} 赛季：\nA 组（${teamsA.length} 队）：${teamsA.join("、")}\nB 组（${teamsB.length} 队）：${teamsB.join("、")}\n\n${startDate} 开始，共 ${matches.length} 场小组赛、8 场淘汰赛。系统按每两天一轮初排，生成后可逐场改期。将替换本赛季未开赛的赛程，保留球员库。确定继续？`;
-    if (!window.confirm(msg)) return;
+    if (!smart && !window.confirm(msg)) return;
 
     state.groupATeams = teamsA;
     state.groupBTeams = teamsB;
     state.matchSchedule = matches;
-    state.knockoutSchedule = ScheduleUtils.generateKnockoutBracket(state.currentSeason);
+    state.cardRules.fixtures = prepared?.fixtures || {};
+    state.cardRules.minRestDays = prepared?.gap || 0;
+    delete state.cardRules.tieDecisions;
+    state.knockoutSchedule = prepared?.ko || ScheduleUtils.generateKnockoutBracket(state.currentSeason);
     state.matches = matches.map(m => ({ ...m }));
     state.knockoutMatches = state.knockoutSchedule.map(m => ({ ...m }));
     const result = document.querySelector("#seasonConfigResult");
@@ -1776,7 +1754,9 @@ function bindEvents() {
     populateTeamSelects();
     result.textContent = `赛程已生成：A 组 ${teamsA.length} 队，B 组 ${teamsB.length} 队，共 ${matches.length} 场小组赛、8 场淘汰赛。`;
     drawKnockoutArrows();
-  });
+  }
+  bindIfExists("#generateScheduleBtn", "click", () => createSchedule(false));
+  bindIfExists("#previewPlan", "click", () => createSchedule(true));
 
   bindIfExists("#resetSeasonBtn", "click", async () => {
     if (!mustAdmin()) return;
@@ -1844,7 +1824,7 @@ function bindEvents() {
     if (!t || !p) return alert("请选择队伍并填写球员姓名。");
     const before = state.scorers.length;
     state.scorers = state.scorers.filter((x) => !(x.team === t && x.player === p));
-    if (state.scorers.length === before) return alert("未找到该球员记录。");
+    if (state.scorers.length === before) return alert("没有对应的手工记录。自动统计请在本场事件中更正。");
     e.target.reset();
     await persistChanges("删除射手失败");
   });
@@ -1879,7 +1859,7 @@ function bindEvents() {
     if (!t || !p) return alert("请选择队伍并填写球员姓名。");
     const before = state.cards.length;
     state.cards = state.cards.filter((x) => !(x.team === t && x.player === p));
-    if (state.cards.length === before) return alert("未找到该球员记录。");
+    if (state.cards.length === before) return alert("没有对应的手工记录。自动统计请在本场事件中更正。");
     e.target.reset();
     await persistChanges("删除红黄牌失败");
   });
@@ -1899,7 +1879,11 @@ function bindEvents() {
       state.parseInProgress = true;
       if (!/小组赛[(（]\d{1,2}月\d{1,2}日[)）]/.test(text)) return alert("未找到小组赛日期，请按“小组赛（3月15日）”格式分段。");
       if (!confirm("本操作会更新匹配场次的比分，并累加公告中的进球及红黄牌，请确认没有重复录入。")) return;
-      parseNotice(text);
+      const conflict = parseNotice(text);
+      if (conflict) {
+        document.querySelector("#parseResult").textContent = conflict;
+        return;
+      }
       state.lastNoticeHash = noticeHash;
       const saved = await persistChanges("公告解析保存失败");
       document.querySelector("#parseResult").textContent = saved ? "解析完成（增量更新，不会清空未提及场次）。" : "保存未确认，请先检查原记录。";
@@ -1909,7 +1893,7 @@ function bindEvents() {
   });
 
   for (const [button, render] of [
-    ["#exportStandingsBtn", exportStandingsImage], ["#exportKnockoutBtn", exportKnockoutImage],
+    ["#exportStandingsBtn", exportStandingsImage],
     ["#exportScorersBtn", exportScorersImage], ["#exportCardsBtn", exportCardsImage]
   ]) {
     bindIfExists(button, "click", async ({ currentTarget }) => {
@@ -1954,18 +1938,21 @@ function bindEvents() {
   bindIfExists("#resetYellowCardsBtn", "click", async () => {
     if (!mustAdmin()) return;
     const threshold = state.cardRules?.yellowThreshold || 2;
-    const cleared = state.cards.filter((c) => c.yellow < threshold && c.yellow > 0);
-    const kept = state.cards.filter((c) => c.yellow >= threshold);
+    if (MatchCentre.games().some(m=>m.live)) return alert("还有比赛正在进行，请在完赛后清零。");
+    const {cards} = SeasonStats.current();
+    const cleared = cards.filter((c) => c.yellow < threshold && c.yellow > 0);
+    const kept = cards.filter((c) => c.yellow >= threshold);
     if (cleared.length === 0) {
       return alert("没有需要清零的球员。所有有黄牌的球员均已达到停赛阈值。");
     }
     const msg = `即将执行半决赛前黄牌清零：\n\n阈值：${threshold} 张停赛\n清零球员（黄牌 < ${threshold}）：${cleared.length} 人\n${cleared.map((c) => `  ${c.player}(${c.team}) ${c.yellow}黄→0`).join("\n")}\n${kept.length > 0 ? `\n保留球员（已达阈值，继续停赛）：${kept.length} 人\n${kept.map((c) => `  ${c.player}(${c.team}) ${c.yellow}黄 — 停赛`).join("\n")}` : ""}\n\n此操作不可恢复，确定继续？`;
     if (!window.confirm(msg)) return;
-    cleared.forEach((c) => { c.yellow = 0; });
+    cleared.forEach(c=>SeasonStats.consumeYellow(c,c.yellow));
     await persistChanges("清零黄牌失败");
   });
 
   bindIfExists("#resetResultsBtn", "click", async () => {
+    if (state.matches.some(m=>state.cardRules.fixtures?.[m.id]?.events?.length||state.cardRules.fixtures?.[m.id]?.live)) return alert("请先核对并处理本场事件和临时比分。");
     if (!mustAdmin() || !canChangeGroupResults() || !confirm("确定清空本赛季全部小组比分及同分排名确认？请先备份。")) return;
     delete state.cardRules.tieDecisions;
     state.matches.forEach((m) => { m.score = null; });
@@ -1973,12 +1960,12 @@ function bindEvents() {
   });
 
   bindIfExists("#clearScorersBtn", "click", async () => {
-    if (!mustAdmin() || !confirm("确定清空本赛季射手榜？")) return;
+    if (!mustAdmin() || !confirm("清空本赛季手工进球记录？比赛事件产生的数据会保留。")) return;
     state.scorers = [];
     await persistChanges("清空射手榜失败");
   });
   bindIfExists("#clearCardsBtn", "click", async () => {
-    if (!mustAdmin() || !confirm("确定清空本赛季红黄牌和停赛记录？")) return;
+    if (!mustAdmin() || !confirm("清空本赛季手工红黄牌及对应停赛记录？比赛事件产生的数据会保留。")) return;
     delete state.cardRules.servedReds;
     state.cards = [];
     await persistChanges("清空红黄牌榜失败");
@@ -1987,6 +1974,7 @@ function bindEvents() {
   bindIfExists("#knockoutInputList", "click", e => handleFixtureAction(e, true));
 
   bindIfExists("#resetKnockoutBtn", "click", async () => {
+    if (state.knockoutMatches.some(m=>state.cardRules.fixtures?.[m.id]?.events?.length||state.cardRules.fixtures?.[m.id]?.live)) return alert("请先核对并处理淘汰赛事件和临时比分。");
     if (!mustAdmin() || !confirm("确定清空本赛季全部淘汰赛比分和点球结果？请先备份。")) return;
     state.knockoutMatches.forEach((m) => { m.score = null; m.penalty = null; });
     await persistChanges("清空淘汰赛比分失败");
@@ -1995,6 +1983,11 @@ function bindEvents() {
   bindIfExists("#adminLoginForm", "submit", async (e) => {
     e.preventDefault();
     if (state.mode !== "cloud") return alert("请先配置 Supabase 才能启用管理员登录。");
+    if (state.seasonLoading || state.cloudSaving || state.accountEmail) return;
+    const submit = e.currentTarget.querySelector("button[type=submit]");
+    if (submit.disabled) return;
+    submit.disabled=true;
+    try {
     const email = document.querySelector("#adminEmail").value.trim();
     const password = document.querySelector("#adminPassword").value;
     // 直接用 REST API 登录，绕过 supabase-js 的兼容问题
@@ -2010,22 +2003,31 @@ function bindEvents() {
     if (!res.ok) {
       return alert(`登录失败：${authData.error_description || authData.msg || authData.error || "未知错误"}`);
     }
-    await state.supabase.auth.setSession({
+    const login = await state.supabase.auth.setSession({
       access_token: authData.access_token,
       refresh_token: authData.refresh_token
     });
+    if (login.error) throw login.error;
+    document.getElementById("adminLoginForm").reset();
     await refreshAuth();
+    } catch {
+      alert("登录未完成，请检查网络后重试。");
+    } finally { submit.disabled=false; }
   });
 
   bindIfExists("#adminLogoutBtn", "click", async () => {
     if (state.mode !== "cloud") return;
-    await state.supabase.auth.signOut();
+    if (state.cloudSaving || state.seasonLoading) return;
+    const {error} = await state.supabase.auth.signOut({scope:"local"});
+    if (error) return alert("退出未完成，请重试。");
+    for (const id of ["changePasswordForm","resetPasswordForm","adminLoginForm","adminManageForm"]) document.getElementById(id).reset();
+    document.getElementById("passwordManageResult").textContent = "";
     await refreshAuth();
   });
 
   bindIfExists("#changePasswordForm", "submit", async (e) => {
     e.preventDefault();
-    if (!mustAdmin()) return;
+    if (!mustMediaEditor()) return;
     if (state.mode !== "cloud") return alert("仅云端模式支持修改密码。");
     const newPassword = document.querySelector("#newPasswordInput").value;
     if (!newPassword || newPassword.length < 6) return alert("新密码至少 6 位。");
@@ -2057,15 +2059,13 @@ function bindEvents() {
     const email = document.querySelector("#newAdminEmail").value.trim().toLowerCase();
     if (!email) return alert("请输入管理员邮箱。");
     const role = document.querySelector("#newAdminRole").value;
-    const { error } = await state.supabase
-      .from("admin_users")
-      .upsert({ email, role, is_active: true }, { onConflict: "email" });
-    if (error) return alert(`添加管理员失败：${error.message}`);
+    const existing = state.adminUsers.find(u=>u.email.toLowerCase()===email);
+    try {
+      if (!await changeStaff(existing?.email || email, role, true, existing)) return;
+    } catch (error) { return alert(error.message); }
     document.querySelector("#newAdminEmail").value = "";
-    await loadAdminUsers();
-    renderAdminUsers();
-    const roleLabel = role === "media_editor" ? "媒体编辑" : "管理员";
-    document.querySelector("#adminManageResult").textContent = `已添加${roleLabel}：${email}`;
+    const roleLabel = role === "media_editor" ? "媒体编辑" : "赛事管理员";
+    document.querySelector("#adminManageResult").textContent = `已授权${roleLabel}：${email}`;
   });
 
   bindIfExists("#adminUsersTable", "click", async (e) => {
@@ -2078,14 +2078,9 @@ function bindEvents() {
     const email = btn.dataset.email;
     const row = state.adminUsers.find((u) => u.email === email);
     if (!row) return;
-    if (email === state.currentUserEmail) return alert("不能禁用当前登录管理员。");
-    const { error } = await state.supabase
-      .from("admin_users")
-      .update({ is_active: !row.is_active })
-      .eq("email", email);
-    if (error) return alert(`更新管理员状态失败：${error.message}`);
-    await loadAdminUsers();
-    renderAdminUsers();
+    try {
+      if (!await changeStaff(email, row.role, !row.is_active, row)) return;
+    } catch (error) { return alert(error.message); }
     document.querySelector("#adminManageResult").textContent = `已${row.is_active ? "禁用" : "启用"}管理员：${email}`;
   });
 
@@ -2176,6 +2171,7 @@ function clearAdminSession() {
   state.canEdit = false;
   state.isMediaOnly = false;
   state.canManageAdmins = false;
+  state.accountEmail = "";
   state.currentUserEmail = "";
   state.adminRole = "";
   state.adminUsers = [];
@@ -2195,8 +2191,10 @@ async function refreshAuth(signal) {
     if (error) throw error;
     const email = data?.session?.user?.email;
     if (email) {
+      if (request !== seasonRequest) return;
+      state.accountEmail = email;
       let query = state.supabase.from("admin_users").select("email,is_active,role")
-        .eq("email", email).eq("is_active", true);
+        .eq("email", email.toLowerCase()).eq("is_active", true);
       if (signal) query = query.abortSignal(signal);
       const result = await query.maybeSingle();
       if (result.error) throw result.error;
@@ -2253,29 +2251,67 @@ async function tryInitSupabase() {
   }
   const controller = new AbortController();
   let timeoutId = window.setTimeout(() => controller.abort(), 8000);
+  let readingSeasons = true;
   try {
-    state.supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    boardCloudClient ??= window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: false
       }
     });
+    state.supabase = boardCloudClient;
     state.mode = "cloud";
     const { data, error } = await state.supabase.from("season_config")
       .select("season,group_a_teams,group_b_teams").abortSignal(controller.signal);
-    if (error || !Array.isArray(data)) throw error || new Error("无法读取赛季列表");
+    if (controller.signal.aborted || error || !Array.isArray(data)) throw error || new Error("无法读取赛季列表");
+    readingSeasons = false;
     // Give the season itself a full timeout after a slow initial connection.
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => controller.abort(), 15000);
     const configured = cleanSeasons(data.filter((c) => c.group_a_teams?.length && c.group_b_teams?.length).map((c) => c.season));
     state.currentSeason = requestedSeason() || configured.at(-1) || "2026";
     saveKnownSeasons(["2026", "2027", state.currentSeason, ...data.map((c) => c.season)]);
+    state.syncStatus = `正在加载 ${state.currentSeason} 赛季…`;
     await refreshAuth(controller.signal);
   } catch {
     useOfflineSeason();
+    // Reconnect only for the initial public read deadline, never for permissions or a write.
+    return readingSeasons && controller.signal.aborted && window.navigator?.onLine !== false;
   } finally {
     window.clearTimeout(timeoutId);
+  }
+}
+
+// Re-read the current board without reloading or persisting a one-time invitation.
+// Never retry a write, login or approval when recovering from a network error.
+async function reconnectBoard() {
+  if (state.mode !== "offline" || state.cloudSaving || state.seasonLoading) return;
+  const selector = document.getElementById("seasonSelector");
+  selector.disabled = true;
+  state.seasonLoading = true;
+  updateModeUI();
+  try {
+    if (!window.supabase) {
+      // The deployed SDK is served locally by the same static build.
+      await new Promise((resolve, reject) => {
+        const sdk = document.createElement("script");
+        const timer = setTimeout(reject, 10000);
+        sdk.onload = () => { clearTimeout(timer); resolve(); };
+        sdk.onerror = () => { clearTimeout(timer); reject(); };
+        sdk.src = "./vendor/supabase.js";
+        document.head.append(sdk);
+      });
+    }
+    await tryInitSupabase();
+  } catch {
+    useOfflineSeason();
+  } finally {
+    state.seasonLoading = false;
+    selector.disabled = false;
+    renderSeasonSelector();
+    populateTeamSelects();
+    renderAll();
   }
 }
 
@@ -2283,7 +2319,7 @@ async function init() {
   try { migrateV3toV4(); } catch { /* A blocked local cache must not break cloud reads. */ }
   state.currentSeason = requestedSeason() || "2026";
   saveKnownSeasons([...getKnownSeasons(), state.currentSeason]);
-  await tryInitSupabase();
+  const retryInitialRead = await tryInitSupabase();
   populateTeamSelects();
   // Set summary date to last match date or today
   const summaryDateEl = document.querySelector("#summaryDate");
@@ -2296,12 +2332,59 @@ async function init() {
   renderAll();
   bindEvents();
   initTabSwitch();
+  StaffInvites.bind();
   drawKnockoutArrows();
   window.addEventListener("resize", scheduleKnockoutArrowDraw);
+  if (retryInitialRead) await reconnectBoard();
 }
 
 function initTabSwitch() {
   MatchCentre.bind();
+  document.getElementById("refreshScores").onclick = refreshScores;
+}
+
+function canRefreshScores() {
+  return state.mode === "cloud" && !!state.supabase && !state.canEdit && !state.currentUserEmail &&
+    !state.adminRole && !state.cloudSaving && !state.seasonLoading;
+}
+
+// Viewers can keep the current team / stage filters. A failed read leaves the last good view intact.
+async function refreshScores(options = {}) {
+  const automatic = options.automatic === true;
+  const button = document.getElementById("refreshScores");
+  if (!canRefreshScores() || button.disabled) return;
+  const request = seasonRequest, season = state.currentSeason;
+  const current = () => request === seasonRequest && season === state.currentSeason && canRefreshScores() &&
+    (!automatic || options.isValid());
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 15000);
+  button.disabled = true;
+  if (!automatic) button.textContent = "刷新中…";
+  try {
+    const snapshot = await CloudSync.readSeasonSnapshot(state.supabase, season, controller.signal, false);
+    if (!current()) return;
+    if (controller.signal.aborted) throw new Error("timeout");
+    const data = CloudSync.seasonData(snapshot, season === "2026" ? CONFIG.knockoutMatches : []);
+    if ((!data.matches.length && state.matches.length) || (!data.knockoutMatches.length && state.knockoutMatches.length)) {
+      throw new Error("incomplete");
+    }
+    ScoreFeed.label("自动更新中");
+    if (!ScoreFeed.accept(snapshot) && automatic) return;
+    Object.assign(state, data, {lastNoticeHash: data.cardRules.lastNoticeHash || ""});
+    if (state.syncStatus === "云端暂无该赛季比赛记录" && data.matches.length) state.syncStatus = "";
+    renderAll();
+    saveLocal();
+    if (!automatic) Cup.message("已更新至 " + new Date().toLocaleTimeString("zh-CN", { timeZone:"Asia/Shanghai", hour12:false }));
+  } catch {
+    if (current()) {
+      ScoreFeed.label("上次比分 · 自动重试中");
+      if (!automatic) Cup.message("刷新失败，保留上次比分，请稍后重试。");
+    }
+  } finally {
+    window.clearTimeout(timer);
+    button.disabled = false;
+    button.textContent = "刷新比分";
+  }
 }
 
 init();

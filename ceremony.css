@@ -1,0 +1,127 @@
+:root {--blue:#0737c6;--lime:#fff227}
+.banner {background:#061759 url(./assets/stadium.webp) center 79%/cover}
+.banner::before {inset:0;background:linear-gradient(100deg,#012091 5%,#0223ba22 73%,#010d3b);width:100%;height:100%;border:0;transform:none}
+.banner::after {display:none}
+.poster {background:url(./assets/ball.webp) 67% 12%/210px auto no-repeat}
+.draw-options {display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.draw-options button {padding-inline:4px}
+.draw-sound {display:flex;align-items:center;gap:6px;margin:0 0 14px;font-size:14px}
+.draw-sound label {display:flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer}
+.draw-sound input {margin:0;accent-color:var(--blue)}
+#soundLevel {width:0;flex:1;min-width:35px;cursor:pointer}
+#volumeLabel {font:600 13px var(--numbers);min-width:34px;text-align:center}
+#trySound {padding:5px 10px;min-height:35px}
+:is(#soundFeedback,#fileFeedback):empty {display:none}
+#drawResultSection {flex-wrap:wrap}
+#resumeCeremony {width:100%;color:#032579;background:var(--lime);margin-bottom:8px}
+html:has(#ceremony[open]) {overflow:hidden}
+#ceremony {
+  inset:0;margin:0;border:0;padding:0;max-width:none;max-height:none;width:100%;height:100%;overflow:auto;
+  color:white;background:#001341 url(./assets/stadium.webp) center center / cover no-repeat;
+}
+#ceremony::backdrop {background:#031348}
+.stage {min-height:100%;display:grid;grid-template-rows:auto 1fr auto;padding:clamp(14px,3.5vh,52px) 4.5vw 2.5vh;
+  background:linear-gradient(#010d3980,transparent 22%,transparent 66%,#000a33ab)}
+.stage-top,.stage-bottom,.stage-brand,.stage-tools {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.stage-brand {font-size:clamp(14px,1.35vw,25px);font-weight:700}
+.stage-brand img {background:white;border-radius:50%;padding:2px}
+.stage-brand small {display:block;font:600 .61em var(--numbers);color:#bdd7ff;letter-spacing:.095em}
+#stageHeading {font-size:clamp(22px,2.55vw,56px);letter-spacing:.02em;font-style:italic;position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}
+.stage-top {border-bottom:1px solid #ddeeff38;padding-bottom:2.5vh}
+.stage-bottom {font-size:clamp(13px,1.15vw,18px);color:#dfe9ff}
+.stage-tools button,#correctTicket {background:#103b8540;border:1px solid #719ffc94;font-weight:500;font-size:clamp(14px,1vw,20px)}
+.stage-core {display:grid;grid-template-columns:29% 1fr 29%;align-items:center;gap:2.4vw;padding-block:2.8vh}
+.stage-side {align-self:center;border-radius:6px;background:rgb(0 15 64 / .89);border:1px solid #3e7edd;overflow:hidden;padding:0;box-shadow:0 12px 40px #0006254d}
+.stage-side h3 {background:linear-gradient(105deg,#105bff,#062ec2);font-size:clamp(18px,1.6vw,35px);padding:1.35vh 1.5vw;gap:.6em}
+.stage-side h3 b {font-size:clamp(28px,4.3vh,64px)}
+.stage-side h3 span {font:600 clamp(16px,1.5vw,31px) var(--numbers)}
+.stage-side:last-child h3 {background:var(--lime);color:#001359}
+.stage-side:last-child h3 b {color:inherit}
+.stage-side li {min-height:clamp(39px,7.35vh,116px);gap:1.3vw;padding:6px 1.5vw;color:#c3d4f7;border-color:#3a5e9f79}
+.stage-side li:nth-child(even) {background:#2546a12b}
+.stage-side li strong {font:italic 800 clamp(18px,1.75vw,38px)/1 var(--numbers);color:#93bafa;width:1.45em;flex-shrink:0}
+.stage-side li span {font:500 clamp(14px,1.15vw,23px)/1.2 "Microsoft YaHei",sans-serif;color:#a6bce6;overflow-wrap:anywhere}
+.stage-side li.occupied span {color:white;font-size:clamp(17px,1.75vw,39px);font-weight:700}
+.stage-side li.occupied strong {color:var(--lime)}
+.stage-side li.fresh {background:#084ddd;box-shadow:inset 5px 0 var(--lime);animation:land .5s ease-out both}
+@keyframes land {from {background:#c09800;transform:translateX(-20px)} to {transform:none}}
+.stage-lottery {min-width:0;text-align:center;display:flex;flex-direction:column;align-items:center;gap:1.4vh}
+#progressText {color:var(--lime);font-weight:700;font-size:clamp(16px,1.4vw,32px);letter-spacing:.13em}
+#teamArea {width:100%;position:relative}
+#teamArea:has(select:enabled)::after {content:'⌄';pointer-events:none;position:absolute;right:9px;top:50%;transform:translateY(-60%);color:white;font-size:22px}
+#ceremony select {color:white;background:#02175855;cursor:pointer;border:1px solid #7797e199;border-radius:6px;width:100%;min-height:44px;text-align:center;font-weight:800;font-family:inherit}
+#ceremony select option {color:#031d58;background:white;font-size:19px}
+#activeCaptain {appearance:none;padding:5px 30px 5px 15px;font-size:clamp(20px,2.6vw,56px);text-overflow:ellipsis}
+#ceremony #activeCaptain:disabled {opacity:1;border-color:transparent;background:none;padding-inline:0}
+#lotteryBall {width:min(25vw,34vh);position:relative;aspect-ratio:1;margin:2vh auto;isolation:isolate}
+#lotteryBall::before {position:absolute;inset:5%;content:'';border-radius:50%;box-shadow:0 0 70px #0f6cffad,0 0 120px #2389ff87}
+#openBall {display:block;position:absolute;inset:0;width:100%;padding:0;border-radius:50%;background:none;opacity:1}
+#lotteryBall:not(.spinning):not(.open) #openBall i {animation:float 3s ease-in-out infinite;pointer-events:none}
+#openBall:disabled {cursor:default}
+#openBall i {display:block;position:absolute;inset:0;background:url(./assets/ball.webp) center/contain no-repeat}
+#openBall i:first-child {clip-path:inset(0 0 47.5%)}
+#openBall i:last-child {clip-path:inset(52.45% 0 0)}
+@keyframes float {50% {transform:translateY(-2.5%)}}
+#openBall:enabled:hover i {filter:brightness(1.12)}
+#lotteryBall.spinning #openBall {animation:spinUp 1.18s cubic-bezier(.65,0,.19,1) both}
+@keyframes spinUp {0%{transform:scale(.99)} 55%{transform:rotate(623deg) scale(.78)} 100%{transform:rotate(720deg) scale(1)}}
+#lotteryBall.open #openBall {animation:none;transform:scale(.90);transition:transform .38s ease-out}
+.open #openBall i:first-child {transform:translateY(-30%);transition:transform .43s cubic-bezier(.1,.9,.21,1)}
+.open #openBall i:last-child {transform:translateY(27%);transition:transform .43s cubic-bezier(.1,.9,.21,1)}
+#ticket {position:absolute;pointer-events:none;inset:0;display:grid;place-items:center;font:italic 900 min(14.3vw,18.8vh)/1 var(--numbers);letter-spacing:-.055em;padding-right:.1em;color:var(--lime);text-shadow:0 0 38px #375cff,0 7px 0 #07164f}
+.open #ticket {animation:toss .45s .05s cubic-bezier(.16,.95,.3,1.4) both}
+@keyframes toss {from {opacity:0;transform:scale(.25) rotate(-11deg)} to {opacity:1;transform:none}}
+#lotteryBall.open {margin-block:7.3vh}
+#lotteryBall.open::before {box-shadow:0 0 50px #0737c6aa,0 0 112px #055fff88,inset 0 0 120px #075ffa78}
+@media (min-width:741px) {
+ .stage-core {grid-template-rows:auto;align-content:center}
+ .stage-side {align-self:start;margin-top:1.2vh}
+ #lotteryBall:not(.open) {margin-block:7.3vh}
+ #ceremony:has(#correctTicket:not([hidden])) #lotteryBall {width:min(24vw,27vh);margin-block:5.8vh}
+}
+#paperTicket {max-width:260px;font-size:19px}
+.stage-action {background:var(--lime);color:#061c56;font-weight:900;font-size:clamp(18px,1.55vw,32px);width:min(100%,320px);min-height:54px;box-shadow:0 6px 26px #00164393}
+#stageNote {font-size:clamp(14px,1.18vw,21px);color:white;text-shadow:0 1px 6px #001033;overflow-wrap:anywhere}
+@media (max-width:990px) {
+ .stage {padding:18px 3vw}
+ .stage-brand div {display:none}
+ .stage-core {grid-template-columns:28% 40% 28%;gap:2%}
+ .stage-tools {gap:4px}
+ .stage-tools button {padding:6px 9px}
+ #activeCaptain {padding-inline:5px 24px}
+}
+@media (max-width:740px) {
+ #ceremony {background-position:center;background-size:auto 100%}
+ .stage {padding:12px;gap:10px}
+ .stage-top {padding-bottom:10px}
+ .stage-brand img {width:32px;height:32px}
+ #stageHeading {font-size:clamp(16px,4.8vw,24px);position:static;transform:none;white-space:normal;text-align:center}
+ .stage-tools button {min-height:36px;font-size:13px;padding:4px 7px;white-space:nowrap}
+ .stage-top {gap:6px}
+ #stageHeading {font-size:clamp(14px,4vw,23px)}
+ @media(max-width:420px){.stage-brand {display:none}}
+ .stage-core {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-content:start;padding-block:0}
+ .stage-lottery {grid-column:1/-1;grid-row:1;gap:7px}
+ #progressText {font-size:13px}
+ #teamArea {max-width:380px}
+ #activeCaptain {min-height:40px}
+ #lotteryBall {width:clamp(100px,17dvh,200px);margin:clamp(31px,5dvh,52px) auto}
+ #lotteryBall.open {margin-block:clamp(31px,5dvh,52px)}
+ #ticket {font-size:clamp(52px,9.2dvh,108px)}
+ .stage-action {min-height:42px;max-width:250px;font-size:17px}
+ #stageNote {font-size:13px}
+ .stage-side {align-self:start}
+ .stage-side h3 {padding:6px 10px;font-size:15px}
+ .stage-side h3 b {font-size:24px}
+ .stage-side h3 span {font-size:14px}
+ .stage-side li {padding:6px 9px;min-height:37px;gap:4px}
+ .stage-side li strong {font-size:15px}
+ .stage-side li span,.stage-side li.occupied span {font-size:14px}
+ .stage-bottom {flex-direction:column;gap:5px;text-align:center;font-size:12px}
+ .poster {background-size:102px;background-position:72% 50%}
+}
+@media (max-width:460px) { .poster {background-size:65px;background-position:70% 50%} }
+@media (prefers-reduced-motion:reduce) {
+ #ceremony * {animation:none!important;transition:none!important}
+}
+#ceremony.static * {animation:none!important;transition:none!important}

@@ -4,9 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#061f44" />
+  <meta name="sufa-invite-signup" content="off" />
   <title>学院杯 · 上海大学足球协会</title>
   <link rel="icon" href="./assets/sufa-logo.png" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./cup.css" />
+  <link rel="stylesheet" href="./staff-invites.css" />
+  <link rel="stylesheet" href="./finals.css" />
 </head>
 <body>
   <header class="masthead">
@@ -16,6 +20,7 @@
         <span>上海大学足球协会<small>SHANGHAI UNIVERSITY FOOTBALL ASSOCIATION</small></span>
       </a>
       <div class="utilities">
+        <button id="myTeam" type="button" aria-label="我的学院" title="我的学院"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 15 8.5 22 9.4 17 14.4 18.2 21.5 12 18 5.8 21.5 7 14.4 2 9.4 9 8.5Z"/></svg><span>我的学院</span></button>
         <select id="seasonSelector" aria-label="选择赛季"><option>赛季载入中</option></select>
         <button id="adminToggle" aria-expanded="false" aria-controls="operations">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7v2"/></svg>管理
@@ -26,11 +31,10 @@
   <div class="banner">
     <div class="wrap poster">
       <div class="event-title">
-        <div class="kicker"><i></i> SHU <span>/</span> COLLEGE CUP</div>
         <h1>学院杯<span id="heroYear"></span></h1>
-        <p>上海大学八人制足球赛</p>
+        <div id="headline" aria-live="polite"></div>
+        <div id="billboard">正在读取赛季数据…</div>
       </div>
-      <div class="metrics" id="seasonMetrics" aria-live="polite">正在读取赛季数据…</div>
     </div>
   </div>
   <div id="syncMessage" class="wrap" role="status" hidden></div>
@@ -44,34 +48,43 @@
         <p id="backendStatus" class="hint">正在确认数据来源…</p>
         <details class="admin-panel" open>
           <summary>账号与权限</summary>
-        <form id="adminLoginForm" class="form-row admin-login-form">
-          <input id="adminEmail" type="email" placeholder="管理员邮箱" />
-          <input id="adminPassword" type="password" placeholder="管理员密码" />
-          <button type="submit">管理员登录</button>
+        <section id="staffApplicant" aria-label="邀请申请" hidden></section>
+        <div id="staffSession" hidden>
+          <span id="staffIdentity"></span>
           <button id="adminLogoutBtn" type="button" class="secondary">退出登录</button>
+        </div>
+        <form id="adminLoginForm" class="form-row admin-login-form">
+          <input id="adminEmail" type="email" required autocomplete="username" aria-label="登录邮箱" placeholder="登录邮箱" />
+          <input id="adminPassword" type="password" required autocomplete="current-password" aria-label="登录密码" placeholder="登录密码" />
+          <button type="submit">管理员登录</button>
         </form>
-        <div class="admin-only">
-          <h3>密码管理</h3>
+        <details class="media-editor-only" id="staffPassword">
+          <summary>密码管理</summary>
           <form id="changePasswordForm" class="form-row">
             <input id="newPasswordInput" type="password" placeholder="新密码（至少6位）" />
             <button type="submit">修改当前账号密码</button>
           </form>
-          <form id="resetPasswordForm" class="form-row">
+          <form id="resetPasswordForm" class="form-row admin-only">
             <input id="resetEmailInput" type="email" placeholder="重置密码邮箱（留空默认当前登录邮箱）" />
             <button type="submit" class="secondary">发送重置密码邮件</button>
           </form>
           <div id="passwordManageResult" class="parse-result"></div>
-        </div>
-        <div class="admin-only">
-          <h3>管理员管理</h3>
+        </details>
+        <div class="admin-only" id="staffPanel" hidden>
+          <section id="staffInvites" aria-label="管理员邀请" hidden></section>
+          <h3>管理员名单</h3>
+          <details id="directGrant">
+          <summary>按邮箱手动授权</summary>
+          <p class="hint">仅超级管理员可授权。请先核对对方的登录邮箱；此处只分配权限，不会创建登录账号或发送密码。</p>
           <form id="adminManageForm" class="form-row">
-            <input id="newAdminEmail" type="email" placeholder="新增管理员邮箱" />
+            <input id="newAdminEmail" type="email" required placeholder="对方的登录邮箱" aria-label="对方的登录邮箱" />
             <select id="newAdminRole">
-              <option value="admin">管理员（全部权限）</option>
-              <option value="media_editor">媒体编辑（仅上传图片/视频）</option>
+              <option value="admin">赛事管理员（不含账号授权）</option>
+              <option value="media_editor">媒体编辑（赛事影像）</option>
             </select>
-            <button type="submit">添加管理员</button>
+            <button type="submit">确认授权</button>
           </form>
+          </details>
           <table id="adminUsersTable" class="data-table">
             <thead>
               <tr>
@@ -88,7 +101,7 @@
       </details>
         <div class="form-row admin-only season-actions">
           <button id="addSeasonBtn">添加赛季</button>
-          <a class="tool-link" href="./draw.html" target="_blank" rel="noopener">打开抽签台 ↗</a>
+          <a class="tool-link" href="./draw.html" id="openDraw" target="_blank" rel="noopener">打开抽签台 ↗</a>
           <button id="deleteSeasonBtn" class="danger">移除本机缓存</button>
         </div>
       </section>
@@ -103,7 +116,7 @@
         <h2>赛季配置</h2>
         <button id="resetSeasonBtn" class="danger">重置赛季数据</button>
       </div>
-      <p class="hint">按抽签结果填写，每行一队。每组至少 4 队，两组最多相差 1 队。已有赛果时不可重新生成。</p>
+      <p class="hint">学院杯 8–16 队，每行一队。每组至少 4 队，两组最多相差 1 队。已有赛果时不可重新生成。</p>
       <div class="leaderboard-grid">
         <div>
           <label style="font-weight:600;">A 组球队：</label>
@@ -116,8 +129,29 @@
       </div>
       <div class="form-row" style="margin-top:10px;">
         <label>小组赛开始日期：<input id="groupStartDate" type="date" /></label>
-        <button id="generateScheduleBtn">生成赛程</button>
+        <label>最晚完赛日：<input id="planEnd" type="date" /></label>
         <span id="scheduleEstimate" class="hint" aria-live="polite"></span>
+      </div>
+      <fieldset id="playDays">
+        <legend>比赛日</legend>
+        <label><input type="checkbox" value="1" checked>周一</label>
+        <label><input type="checkbox" value="2">周二</label>
+        <label><input type="checkbox" value="3" checked>周三</label>
+        <label><input type="checkbox" value="4">周四</label>
+        <label><input type="checkbox" value="5" checked>周五</label>
+        <label><input type="checkbox" value="6">周六</label>
+        <label><input type="checkbox" value="0">周日</label>
+      </fieldset>
+      <div class="plan-fields">
+        <label>可用场地<input id="planFields" value="J区北一、J区北二"></label>
+        <label>每日开球时间<input id="planTimes" value="17:00" placeholder="16:00、17:30"></label>
+        <label>同队至少休息（整天）<input id="planGap" type="number" min="0" max="30" value="1"></label>
+        <label>避开日期（选填）<input id="planBlocked" placeholder="例：2027-05-03、2027-05-05"></label>
+      </div>
+      <p class="hint">多项用顿号分隔。每个时段每块场地安排一场，同队一天最多一场。请自行预留每场比赛和换场时间。</p>
+      <div class="form-row">
+        <button id="previewPlan">预览排赛</button>
+        <button id="generateScheduleBtn" class="secondary">简易初排（仅按开赛日，每两天一轮）</button>
       </div>
       <div id="seasonConfigResult" class="parse-result"></div>
     </section>
@@ -127,9 +161,10 @@
         <h2>球员库</h2>
         <button id="clearPlayersBtn" class="danger admin-only">清空球员库</button>
       </div>
-      <p class="hint admin-only">支持 Excel 拖拽导入、粘贴表格文本或手动逐条添加。球员库按赛季隔离。</p>
+      <p class="hint admin-only">支持每队一张表（页签写队名）或汇总表（含球队列）。自动读取姓名和球衣号，核对后再入库。</p>
+      <div id="rosterActions" class="form-row"></div>
       <div class="import-zone admin-only" id="excelDropZone">
-        <span>拖拽 Excel 文件 (.xlsx / .xls) 到此处，或 <label class="file-label" style="cursor:pointer;">点击选择文件<input id="excelFileInput" type="file" accept=".xlsx,.xls" hidden /></label></span>
+        <span>拖入报名表（.xlsx / .xls）或 <button type="button" class="secondary" id="pickRoster">选择 Excel 文件</button><input id="excelFileInput" type="file" accept=".xlsx,.xls" hidden /></span>
       </div>
       <details class="admin-only" style="margin-top:8px;">
         <summary>粘贴表格文本导入</summary>
@@ -138,7 +173,7 @@
       </details>
       <form id="playerForm" class="form-row admin-only" style="margin-top:10px;">
         <input id="newPlayerName" type="text" placeholder="球员姓名" required />
-        <input id="newPlayerNumber" type="number" min="0" max="99" placeholder="号码" />
+        <input id="newPlayerNumber" type="number" min="0" max="999" placeholder="号码" />
         <select id="newPlayerTeam" required><option value="">选择队伍</option></select>
         <button type="submit">添加球员</button>
       </form>
@@ -196,6 +231,7 @@
       <div id="backupResult" class="parse-result"></div>
     </section>
     </div>
+    <section id="personal" hidden></section>
     <section class="matchday" id="featured" aria-label="比赛日" hidden>
       <div class="day-heading"><b id="featuredTitle">比赛日</b><time id="featuredDate"></time></div>
       <div id="featuredGames"></div>
@@ -211,14 +247,16 @@
       <button class="tab-btn" data-tab="scorers">射手榜</button>
       <button class="tab-btn" data-tab="cards">红黄牌</button>
       <button class="tab-btn" data-tab="media">影像</button>
+      <button class="tab-btn" data-tab="honours">荣誉</button>
     </nav>
     <section class="stats-section">
       <div id="panel-standings" class="tab-panel">
+        <section id="preseason" hidden></section>
         <div class="card-title-row panel-heading">
           <h2>小组积分榜</h2>
           <div class="legend"><i></i> 前四名晋级八强</div>
           <div class="action-line">
-            <button id="exportStandingsBtn" class="secondary">导出图片</button>
+            <button id="exportStandingsBtn" class="secondary"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v13m-6-6 6 6 6-6M3 14v7h18v-7"/></svg>导出图片</button>
             <button id="resetResultsBtn" class="danger admin-only">清空小组比分</button>
           </div>
         </div>
@@ -270,13 +308,16 @@
           <details><summary>排名规则</summary><p id="rulesCopy"></p></details>
         </div>
       </div>
+      <div class="tab-panel hidden" id="panel-honours"></div>
       <div class="tab-panel hidden" id="panel-fixtures">
         <div class="card-title-row panel-heading">
           <h2>赛程赛果</h2><span id="fixtureCount"></span>
+          <span id="feedStatus" hidden></span>
+          <button type="button" class="secondary" id="refreshScores" hidden>刷新比分</button>
           <div class="action-line">
             <select id="teamFilter" aria-label="按球队筛选"><option value="">全部球队</option></select>
             <select id="stageFilter" aria-label="按阶段筛选"><option value="">全部阶段</option><option value="A">A 组</option><option value="B">B 组</option><option value="KO">淘汰赛</option></select>
-            <select id="statusFilter" aria-label="按状态筛选"><option value="">全部状态</option><option value="upcoming">待赛</option><option value="played">已完赛</option></select>
+            <select id="statusFilter" aria-label="按状态筛选"><option value="">全部状态</option><option value="upcoming">待赛</option><option value="live">进行中</option><option value="played">已完赛</option></select>
           </div>
         </div>
         <div id="fixtures"></div>
@@ -286,10 +327,10 @@
           <h2>射手榜</h2>
           <div style="display:flex;gap:8px;">
             <button id="exportScorersBtn" class="secondary">导出图片</button>
-            <button id="clearScorersBtn" class="danger admin-only">清空射手榜</button>
+            <button id="clearScorersBtn" class="danger admin-only">清空手工进球</button>
           </div>
         </div>
-        <p class="hint admin-only">管理员登录后：表格每行右侧有「删除」；也可用下方按姓名删除。</p>
+        <p class="hint admin-only">比赛事件已自动计入，请勿重复添加。下方仅补录或删除手工进球，自动进球请回到对应场次更正。</p>
         <form id="scorerForm" class="form-row admin-only">
           <select id="playerTeam" required><option value="">选择队伍</option></select>
           <input id="playerName" type="text" list="playerNameSuggestions" placeholder="球员名（选队后可下拉）" required />
@@ -323,10 +364,10 @@
           <div style="display:flex;gap:8px;align-items:center;">
             <button id="exportCardsBtn" class="secondary">导出图片</button>
             <label class="admin-only" style="font-size:13px;white-space:nowrap;">黄牌停赛阈值：<input id="yellowThresholdInput" type="number" min="1" max="5" value="2" style="width:50px;" /></label>
-            <button id="clearCardsBtn" class="danger admin-only">清空红黄牌榜</button>
+            <button id="clearCardsBtn" class="danger admin-only">清空手工记牌</button>
           </div>
         </div>
-        <p class="hint admin-only">管理员登录后：表格每行右侧有「删除」；也可用下方按姓名删除。修改阈值后自动保存。半决赛前点"清零黄牌"：未达阈值的清零，已达阈值的保留（继续停赛）。</p>
+        <p class="hint admin-only">下方仅补录或删除手工记牌，自动记牌请回到对应场次更正。修改阈值后自动保存；半决赛前清零只处理未达到停赛阈值的黄牌。</p>
         <div class="form-row admin-only">
           <button id="resetYellowCardsBtn" class="secondary">清零黄牌（半决赛前，未达阈值才清零）</button>
         </div>
@@ -365,144 +406,20 @@
         </table>
       </div>
       <div class="tab-panel hidden" id="panel-knockout">
-    <section class="card" id="knockoutSection">
-      <div class="card-title-row">
-        <h2>淘汰赛对阵图</h2>
-        <button id="exportKnockoutBtn" class="secondary">导出图片</button>
-      </div>
-      <p class="hint">各组前四交叉对阵，小组赛结束并确认排名后显示八强球队。括号内为点球比分。</p>
-      <svg id="knockoutSvg" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;overflow:visible;"></svg>
-      <div class="bracket">
-        <div class="bracket-half bracket-left">
-          <div class="bracket-round">
-            <div class="round-title">8进4</div>
-            <div class="match-card match-qf qf1">
-              <div class="match-title">QF1</div>
-              <div class="ko-team-row" id="qf1-home">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedQF1Home">A1</span><span class="ko-team-name" id="teamA1">—</span></div>
-                <span class="ko-score" id="scoreQF1Home">—</span>
-              </div>
-              <div class="ko-team-row" id="qf1-away">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedQF1Away">B4</span><span class="ko-team-name" id="teamB4">—</span></div>
-                <span class="ko-score" id="scoreQF1Away">—</span>
-              </div>
-            </div>
+        <section id="knockoutSection" aria-labelledby="knockoutTitle">
+          <div class="finals-heading">
+            <h2 id="knockoutTitle">淘汰赛对阵图</h2>
+            <div id="bracketExports" class="finals-tools"></div>
           </div>
-          <div class="bracket-round">
-            <div class="round-title">4进2</div>
-            <div class="match-card match-sf sf1">
-              <div class="match-title">SF1</div>
-              <div class="ko-team-row" id="sf1-home">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedSF1Home">QF1胜</span><span class="ko-team-name" id="teamSF1A">—</span></div>
-                <span class="ko-score" id="scoreSF1Home">—</span>
-              </div>
-              <div class="ko-team-row" id="sf1-away">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedSF1Away">QF2胜</span><span class="ko-team-name" id="teamSF1B">—</span></div>
-                <span class="ko-score" id="scoreSF1Away">—</span>
-              </div>
-            </div>
+          <div class="road-help">
+            <span id="routeLabel" role="status"></span>
+            <button type="button" id="clearRoute" hidden>取消高亮</button>
           </div>
-          <div class="bracket-round">
-            <div class="round-title">8进4</div>
-            <div class="match-card match-qf qf2">
-              <div class="match-title">QF2</div>
-              <div class="ko-team-row" id="qf2-home">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedQF2Home">A3</span><span class="ko-team-name" id="teamA3">—</span></div>
-                <span class="ko-score" id="scoreQF2Home">—</span>
-              </div>
-              <div class="ko-team-row" id="qf2-away">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedQF2Away">B2</span><span class="ko-team-name" id="teamB2">—</span></div>
-                <span class="ko-score" id="scoreQF2Away">—</span>
-              </div>
-            </div>
+          <div id="roundNav" role="group" aria-label="查看淘汰赛轮次">
+            <button data-page="0">八强赛</button><button data-page="1">半决赛</button><button data-page="2">决赛 · 季军赛</button>
           </div>
-        </div>
-
-        <div class="bracket-center bracket-center-stacked">
-          <div class="bracket-round">
-            <div class="round-title">决赛</div>
-            <div class="match-card match-final" id="knockoutFinalCard">
-              <div class="match-title">决赛</div>
-              <div class="ko-team-row" id="final-home">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedFinalHome">SF1胜</span><span class="ko-team-name" id="teamFinalA">—</span></div>
-                <span class="ko-score" id="scoreFinalHome">—</span>
-              </div>
-              <div class="ko-team-row" id="final-away">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedFinalAway">SF2胜</span><span class="ko-team-name" id="teamFinalB">—</span></div>
-                <span class="ko-score" id="scoreFinalAway">—</span>
-              </div>
-              <div class="ko-champion-row">
-                <span class="ko-champion-label">冠军</span>
-                <span class="ko-champion-name" id="teamChampion">—</span>
-              </div>
-            </div>
-          </div>
-          <div class="bracket-round">
-            <div class="round-title">季军赛</div>
-            <div class="match-card match-third">
-              <div class="match-title">季军赛</div>
-              <div class="ko-team-row" id="third-home">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedThirdHome">SF1败</span><span class="ko-team-name" id="teamThirdA">—</span></div>
-                <span class="ko-score" id="scoreThirdHome">—</span>
-              </div>
-              <div class="ko-team-row" id="third-away">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedThirdAway">SF2败</span><span class="ko-team-name" id="teamThirdB">—</span></div>
-                <span class="ko-score" id="scoreThirdAway">—</span>
-              </div>
-              <div class="ko-third-row">
-                <span class="ko-champion-label">季军</span>
-                <span class="ko-champion-name" id="teamThirdPlace">—</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="bracket-half bracket-right">
-          <div class="bracket-round">
-            <div class="round-title">8进4</div>
-            <div class="match-card match-qf qf3">
-              <div class="match-title">QF3</div>
-              <div class="ko-team-row" id="qf3-home">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedQF3Home">B1</span><span class="ko-team-name" id="teamB1">—</span></div>
-                <span class="ko-score" id="scoreQF3Home">—</span>
-              </div>
-              <div class="ko-team-row" id="qf3-away">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedQF3Away">A4</span><span class="ko-team-name" id="teamA4">—</span></div>
-                <span class="ko-score" id="scoreQF3Away">—</span>
-              </div>
-            </div>
-          </div>
-          <div class="bracket-round">
-            <div class="round-title">4进2</div>
-            <div class="match-card match-sf sf2">
-              <div class="match-title">SF2</div>
-              <div class="ko-team-row" id="sf2-home">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedSF2Home">QF3胜</span><span class="ko-team-name" id="teamSF2A">—</span></div>
-                <span class="ko-score" id="scoreSF2Home">—</span>
-              </div>
-              <div class="ko-team-row" id="sf2-away">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedSF2Away">QF4胜</span><span class="ko-team-name" id="teamSF2B">—</span></div>
-                <span class="ko-score" id="scoreSF2Away">—</span>
-              </div>
-            </div>
-          </div>
-          <div class="bracket-round">
-            <div class="round-title">8进4</div>
-            <div class="match-card match-qf qf4">
-              <div class="match-title">QF4</div>
-              <div class="ko-team-row" id="qf4-home">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedQF4Home">B3</span><span class="ko-team-name" id="teamB3">—</span></div>
-                <span class="ko-score" id="scoreQF4Home">—</span>
-              </div>
-              <div class="ko-team-row" id="qf4-away">
-                <div class="ko-team-cell"><span class="ko-seed" id="seedQF4Away">A2</span><span class="ko-team-name" id="teamA2">—</span></div>
-                <span class="ko-score" id="scoreQF4Away">—</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+          <div id="cupRoad"></div>
+        </section>
       </div>
       <div class="tab-panel hidden" id="panel-media">
     <section class="card" id="matchMediaSection">
@@ -529,7 +446,10 @@
     </section>
       </div>
     </section>
+    <div id="seasonMetrics" aria-live="polite"></div>
   </main>
+  <dialog id="cupDialog" aria-labelledby="dialogTitle"></dialog>
+  <div id="cupNotice" role="status" hidden></div>
   <footer class="wrap"><span>上海大学足球协会</span><span>SUFA &nbsp; / &nbsp; COLLEGE CUP</span></footer>
 
   <script id="tool-html2canvas" type="application/json" data-src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
@@ -541,6 +461,15 @@
   <script src="./cloud-sync.js"></script>
   <script src="./rankings.js"></script>
   <script src="./match-centre.js"></script>
+  <script src="./cup.js"></script>
+  <script src="./finals.js"></script>
+  <script src="./score-feed.js"></script>
+  <script src="./season-stats.js"></script>
+  <script src="./match-log.js"></script>
+  <script src="./posters.js"></script>
+  <script src="./planner.js"></script>
+  <script src="./roster.js"></script>
+  <script src="./staff-invites.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

@@ -8,15 +8,19 @@ const MatchCentre = (() => {
   function games() {
     const seeds = qualifiedSeeds();
     const groups = state.matches.map(m => ({
-      ...m, played: ScheduleUtils.validScore(m.score), label: m.group + "组 · 第" + m.round + "轮"
+      ...m, ready:!!(m.home&&m.away), played: ScheduleUtils.validScore(m.score), label: m.group + "组 · 第" + m.round + "轮"
     }));
     const knockout = state.knockoutMatches.map(m => {
       const sides = getKnockoutMatchTeams(m.id, seeds);
-      return { ...m, group: "KO", label: roundNames[m.round] || "淘汰赛",
+      return { ...m, group: "KO", ready:!!(sides.home&&sides.away), label: roundNames[m.round] || "淘汰赛",
         home: sides.home || knockoutSource(m, "home"), away: sides.away || knockoutSource(m, "away"),
         played: !!(sides.home && sides.away && getMatchWinner(m)) };
     });
-    return groups.concat(knockout).sort((a,b) => (a.date || "z").localeCompare(b.date || "z"));
+    return groups.concat(knockout).map(m=>{
+      const info = state.cardRules.fixtures?.[m.id];
+      const {events,live}=MatchLog.visible(info);
+      return {...m, time:info?.time, venue:info?.venue, events:m.ready&&(m.played||live)?events:[],live:m.ready&&!m.played?live:null};
+    }).sort((a,b) => (a.date || "z").localeCompare(b.date || "z") || (a.time||"").localeCompare(b.time||""));
   }
 
   function day(date) {
@@ -26,12 +30,14 @@ const MatchCentre = (() => {
   }
 
   function score(m) {
+    if (m.live) return '<b class="result in-progress">'+m.live.score.join(" : ")+'</b>';
     if (!m.played) return '<b class="vs">VS</b>';
     return '<b class="result">' + m.score.join(" : ") +
       (ScheduleUtils.validScore(m.penalty) ? '<small>点球 ' + m.penalty.join(" : ") + '</small>' : '') + '</b>';
   }
   function pair(m) {
-    return '<div class="pair"><span>' + esc(m.home) + '</span>' + score(m) + '<span>' + esc(m.away) + '</span></div>';
+    const kit = t => [...state.groupATeams,...state.groupBTeams].includes(t) ? Cup.crest(t) : "";
+    return '<span class="pair"><span>' + kit(m.home)+esc(m.home) + '</span>' + score(m) + '<span>' + esc(m.away) +kit(m.away)+'</span></span>';
   }
 
   function featured(step = 0) {
@@ -40,7 +46,8 @@ const MatchCentre = (() => {
     el("featured").hidden = !dates.length;
     if (!dates.length) return;
     const today = new Intl.DateTimeFormat("sv-SE", { timeZone:"Asia/Shanghai" }).format(new Date());
-    if (!dates.includes(activeDate)) activeDate = dates.find(d => d >= today) || list.filter(m=>m.played).at(-1)?.date || dates[0];
+    if (!dates.includes(activeDate)) activeDate = list.find(m=>m.live)?.date || dates.find(d => d >= today) || list.filter(m=>m.played).at(-1)?.date || dates[0];
+    const left=step ? 0 : el("featuredGames").scrollLeft;
     const i = Math.max(0, Math.min(dates.length - 1, dates.indexOf(activeDate) + step));
     activeDate = dates[i];
     const rows = list.filter(m => m.date === activeDate);
@@ -48,23 +55,24 @@ const MatchCentre = (() => {
     el("nextDay").disabled = i === dates.length - 1;
     el("featuredTitle").textContent = activeDate === today ? "今日比赛" : rows.every(m=>m.played) ? "比赛结果" : "比赛日";
     el("featuredDate").textContent = day(activeDate);
-    el("featuredGames").innerHTML = rows.map(m=>'<article><small>' + esc(m.label) +
-      (m.played ? '　完场' : '　待赛') + '</small>' + pair(m) + '</article>').join("");
-    el("featuredGames").scrollLeft = 0;
+    el("featuredGames").innerHTML = rows.map(m=>'<article><button data-game="'+esc(m.id)+'"><small>' +
+      [m.label,m.time,m.venue,m.played?"完场":m.live?.phase||"待赛"].filter(Boolean).map(esc).join(" · ")+ '</small>' + pair(m) + '</button></article>').join("");
+    el("featuredGames").scrollLeft = left;
   }
 
   function filter() {
     const team = el("teamFilter").value, stage = el("stageFilter").value, status = el("statusFilter").value;
     const list = games().filter(m => (!team || m.home === team || m.away === team) &&
-      (!stage || stage === m.group) && (!status || (status === "played") === m.played));
+      (!stage || stage === m.group) && (!status || status===(m.played?"played":m.live?"live":"upcoming")));
     el("fixtureCount").textContent = list.length + " 场";
     let prev;
     el("fixtures").innerHTML = list.map(m => {
       const date = m.date || "";
-      const heading = date !== prev ? '<h3>' + day(date) + '</h3>' : '';
+      const heading = date !== prev ? '<h3>' + day(date) + (date?'<button class="daily-poster" data-daily="'+esc(date)+'">'+Cup.icon("download")+'全天海报</button>':'') + '</h3>' : '';
       prev = date;
-      return heading + '<article class="fixture"><small>' + esc(m.label) + '</small>' + pair(m) +
-        '<small>' + (m.played ? "完场" : date ? "待赛" : "待定") + '</small></article>';
+      return heading + '<button class="fixture" data-game="'+esc(m.id)+'"><small>' + esc(m.label) +
+        (m.time?'<time>'+esc(m.time)+'</time>':"")+'</small>' + pair(m) +
+        '<small>' + (m.played ? "完场" : m.live?.phase || (date ? "待赛" : "待定")) + (m.venue?'<em>'+esc(m.venue)+'</em>':"")+'</small></button>';
     }).join("") || '<div class="empty">暂无符合条件的比赛</div>';
   }
 
@@ -125,9 +133,7 @@ const MatchCentre = (() => {
 
   function estimate() {
     const [a,b] = ["A","B"].map(g=>el("teamNamesInput"+g).value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean));
-    const total = a.length * (a.length-1)/2 + b.length * (b.length-1)/2;
-    el("scheduleEstimate").textContent = ScheduleUtils.validateGroups(a,b) ||
-      (a.length+b.length) + " 队 · 小组 " + total + " 场 + 淘汰 8 场，共 " + (total+8) + " 场";
+    el("scheduleEstimate").textContent = ScheduleUtils.validateCup(a,b) || ScheduleUtils.sizeSummary(a.length,b.length);
   }
 
   function render() {
@@ -145,7 +151,7 @@ const MatchCentre = (() => {
     const list = games();
     const played = list.filter(m=>m.played).length;
     const ko = state.knockoutMatches.some(m=>m.score);
-    const phase = !teams.length ? "待分组" : !played ? "待开赛" : played === list.length ? "已完赛" :
+    const phase = !teams.length ? "待分组" : list.some(m=>m.live) ? "比赛进行中" : !played ? "待开赛" : played === list.length ? "已完赛" :
       ko || (isGroupComplete("A") && isGroupComplete("B")) ? "淘汰赛" : "小组赛";
     el("seasonMetrics").innerHTML = '<div><strong>'+teams.length+'</strong>参赛队伍</div><div><strong>'+
       played+' <small>/ '+list.length+'</small></strong>已赛场次</div><div><strong>'+phase+'</strong>赛事阶段</div>';
@@ -159,9 +165,18 @@ const MatchCentre = (() => {
     filter();
     featured();
     ties();
+    Cup.render(list,phase);
+  }
+
+  function showTeam(team) {
+    el("stageFilter").value = el("statusFilter").value = "";
+    el("teamFilter").value = team;
+    filter();
+    select("fixtures",true);
   }
 
   function bind() {
+    Cup.bind();
     document.querySelectorAll(".tab-btn").forEach(btn=>btn.onclick = ()=>select(btn.dataset.tab));
     document.querySelectorAll("[data-jump]").forEach(btn=>btn.onclick = ()=>select(btn.dataset.jump,true));
     el("adminToggle").onclick = () => {
@@ -173,10 +188,7 @@ const MatchCentre = (() => {
     el("panel-standings").addEventListener("click", e=>{
       const btn = e.target.closest("[data-team]");
       if (!btn) return;
-      el("stageFilter").value = el("statusFilter").value = "";
-      el("teamFilter").value = btn.dataset.team;
-      filter();
-      select("fixtures", true);
+      showTeam(btn.dataset.team);
     });
     ["teamFilter","stageFilter","statusFilter"].forEach(id=>el(id).onchange = filter);
     el("allMedia").onclick = ()=>{ el("mediaDateFilter").value = ""; renderMatchMedia(); };
@@ -185,5 +197,5 @@ const MatchCentre = (() => {
     ["A","B"].forEach(g=>el("teamNamesInput"+g).oninput=estimate);
     estimate();
   }
-  return { render, bind, games, estimate };
+  return { render, bind, games, estimate, select, day, showTeam };
 })();

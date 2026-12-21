@@ -1,0 +1,194 @@
+#feedStatus { color:#3c5576; font-size:13px; }
+#eventForm .log-check { display:flex; align-items:center; gap:9px; color:#183658; line-height:1.5; }
+#eventForm .log-check input { width:18px; height:18px; min-height:18px; accent-color:#073da5; }
+#eventForm .timeline li { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+#eventForm .timeline small { margin-left:auto; color:#39547a; }
+.rank-move { position:relative; }
+.rank-move::after { content:attr(data-shift); font-size:11px; margin-left:2px; font-weight:800; color:#037447; }
+.rank-move.down::after { color:#b03a1a; }
+@media (prefers-reduced-motion:no-preference) {
+  .goal-flash { animation:score-burst 1.45s ease-out; display:inline-block; }
+  .rank-move { animation:rank-arrive 1.4s ease-out; }
+}
+@keyframes score-burst {
+  0%,52% { background:#ffeb0b; color:#051d49; box-shadow:0 0 0 6px #ffeb0b; }
+  20% { transform:scale(1.15); }
+}
+@keyframes rank-arrive { from { background:#ffea2a; } }
+/* Finals use the same dark court, ice blue field and yellow selection as the draw. */
+.finals-heading,.finals-tools,.road-help,#roundNav {display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+.finals-heading {justify-content:space-between; margin-bottom:16px}
+.finals-heading h2 {font-size:clamp(30px,3.3vw,52px); font-weight:1000; color:#041944; line-height:1.2; margin:0; transform:skewX(-7deg); padding-left:3px}
+button.finals-export {display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1.5px solid #09275a; border-radius:7px; background:#ffffff80; color:#072553; font-size:16px; padding:10px 15px; font-weight:800}
+button.finals-export:enabled:hover {background:#002f8d; color:white}
+button.finals-export:disabled {opacity:.6}
+#knockoutSection {padding:4px 5px 28px; overflow:visible}
+.road-help {font-size:14px; min-height:32px; color:#385375}
+#clearRoute {background:transparent; color:#003795; border:0; font:inherit; padding:4px; text-decoration:underline}
+#roundNav {display:none}
+#cupRoad {position:relative; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.15fr) repeat(2,minmax(0,1fr)); gap:30px 4%; padding:46px 0 4px; align-items:center}
+#knockoutSvg {position:absolute; inset:0; width:100%; height:100%; fill:none; stroke:#718cb4; stroke-width:3px; pointer-events:none}
+#knockoutSvg .route-line {stroke:#004edd; stroke-width:5px; filter:drop-shadow(0 -3px #ffdf17)}
+.road-round {display:contents}
+.road-match {position:relative; background:white; border-radius:9px; box-shadow:0 0 0 1px #072b5538,0 4px 9px #13458612; min-width:0; padding-bottom:2px}
+.road-match.qf1 {grid-area:1/1}
+.road-match.qf2 {grid-area:2/1}
+.road-match.sf1 {grid-area:1/2/3/3}
+.road-match.final {grid-area:1/3; margin-top:40px}
+.road-match.third {grid-area:2/3; align-self:start}
+.road-match.sf2 {grid-area:1/4/3/5}
+.road-match.qf3 {grid-area:1/5}
+.road-match.qf4 {grid-area:2/5}
+.cup-gold {display:block; width:76px; height:76px; filter:drop-shadow(0 4px 4px #a05c1126)}
+.road-match .cup-gold {position:absolute; bottom:calc(100% + 7px); left:50%; transform:translateX(-50%)}
+.road-match button {border:none; box-shadow:none; opacity:1; padding:0 12px; font:inherit; min-width:0; text-align:left}
+.road-match .road-head {display:flex; align-items:center; justify-content:space-between; width:100%; background:#081f49; color:white; font-weight:800; min-height:39px; border-radius:9px 9px 0 0; gap:3px; line-height:1.3}
+.road-head:enabled:hover {background:#073ea7}
+.road-head span {font-size:12px; font-weight:500; display:flex; align-items:center}
+.road-head svg {width:14px; height:14px}
+.road-match .road-row {background:white; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; margin:3px; width:calc(100% - 6px); min-height:54px; gap:9px; padding:6px 9px; color:#091c36; border-radius:6px; font-size:clamp(15px,1.45vw,22px); font-weight:800}
+.road-match .ko-team-name {overflow-wrap:anywhere; white-space:normal; line-height:1.35; font:inherit; color:inherit; text-align:left}
+.road-match .ko-score {font:inherit; font-size:1.12em; font-weight:900; color:inherit; font-variant-numeric:tabular-nums; min-width:0}
+.road-seed {font-family:Arial,sans-serif; color:#2b5394; font-weight:700; font-size:14px}
+.road-row:disabled .ko-team-name {font-size:.88em; color:#617087; font-weight:500}
+.road-match .road-row:enabled:hover {background:#e4efff}
+.road-match.finished .road-row:not(.ko-winner) {color:#697685}
+.road-match.finished .road-row:not(.ko-winner) .crest {filter:grayscale(1); opacity:.66}
+.road-match .road-row[aria-pressed="true"],.road-match .road-row[aria-pressed="true"]:hover {background:#fff5a9; color:#10234b}
+.road-medal {margin:0 10px; border-top:1px solid #e0e9f9; padding:7px 0; text-align:center; font-size:14px; color:#425671; overflow-wrap:anywhere}
+.road-medal b {color:#00318c}
+@media(max-width:1150px) {
+  .road-match button.road-head {padding:6px; font-size:14px}
+  .road-head span {font-size:11px}
+}
+@media(max-width:980px) {
+  #roundNav {display:grid; grid-template-columns:1fr 1fr 1.35fr; gap:0; border-radius:8px; background:#d5e5fa; padding:3px; margin-top:12px}
+  #roundNav button {background:none; border:none; color:#294161; padding:9px 1px; font-size:15px}
+  #roundNav button[aria-pressed=true] {background:#003898; color:white}
+  #cupRoad {display:flex; overflow-x:auto; scroll-snap-type:x mandatory; gap:0; padding:0; align-items:flex-start; scrollbar-width:none; overscroll-behavior-x:contain}
+  #knockoutSvg {display:none}
+  .road-round {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:15px; padding:14px 2px; flex:0 0 100%; min-width:0; scroll-snap-align:start}
+  #cupRoad .road-match {grid-area:auto; align-self:start}
+  #cupRoad .road-match.final {margin-top:62px}
+  .road-match .cup-gold {width:54px; height:54px}
+  .road-match .road-row {min-height:42px; font-size:18px}
+  .finals-heading {margin-bottom:8px}
+  .finals-tools {gap:8px}
+  button.finals-export {padding:8px 10px; font-size:14px; gap:5px}
+  button.finals-export svg {width:16px}
+}
+@media(max-width:620px) {
+  .road-round {grid-template-columns:minmax(0,1fr); gap:13px}
+  #knockoutSection {padding-inline:0}
+  .finals-tools {width:100%; gap:5px}
+  .finals-tools button.finals-export {flex:1; padding:8px 2px; font-size:13px}
+  .road-help {font-size:13px; gap:4px}
+  .road-match button.road-head {padding:5px 12px; min-height:33px}
+  .road-head span {font-size:13px}
+  .road-match .road-row {min-height:40px; padding:4px 10px; font-size:17px}
+}
+#openingClock {margin:0 0 12px; font-weight:800; font-size:clamp(14px,1.22vw,20px)}
+.cup-clock {font-variant-numeric:tabular-nums; white-space:nowrap}
+.cup-clock b {font:900 1.5em var(--num); margin-right:.12em}
+.final-night .banner {background:#071935 url("./assets/finals.webp") center 80% / cover no-repeat; border:0}
+.final-night .poster {min-height:clamp(210px,16.4vw,300px); display:grid; grid-template-columns:28% 72%; color:white; text-shadow:0 1px 6px #00102e; padding:24px 3% 34px; align-items:center; justify-content:stretch}
+.final-night .poster::before,.final-night #billboard {display:none}
+.final-night .event-title {width:auto; text-align:left; padding:0}
+.final-night .event-title h1 {font-size:clamp(30px,3.2vw,53px)}
+.final-night #headline:not(.long-title) {color:#ffea16; background:none; padding:0; margin:4px 0; font-size:clamp(38px,4.35vw,72px)}
+#finalStage {display:grid; grid-template-columns:62% 38%; align-items:center; text-align:center; font-size:clamp(15px,1.4vw,23px); font-weight:700}
+.title-pair {position:relative; padding:18px 6%}
+.title-pair:before,.title-pair:after {position:absolute; content:""; top:0; height:100%; width:1px; background:#ffffff8a; transform:skew(-17deg)}
+.title-pair:before {left:0}
+.title-pair:after {right:0}
+.title-match {display:grid; align-items:center; grid-template-columns:1fr auto 1fr; gap:14px; margin:0 auto 12px; font-size:clamp(25px,2.9vw,48px)}
+.title-match strong {display:flex; gap:.28em; align-items:center; justify-content:center; line-height:1.2; overflow-wrap:anywhere}
+.title-match .crest {font-size:.49em}
+.title-match .result {color:#ffec16; font:bold italic 1em var(--num); background:none; white-space:nowrap}
+.title-time {padding-left:6%; font-weight:700}
+.title-time .cup-clock {margin:6px 0; font-size:.85em; min-height:1px}
+.title-time .cup-clock b {font-size:1.8em; font-style:italic}
+.title-time button {display:inline-flex; align-items:center; color:#ffed29; background:#02132cbf; border:2px solid; padding:7px 20px; border-radius:8px; gap:10px; font:inherit; font-size:.86em}
+@media(max-width:980px) {
+ .final-night .poster {display:block; padding:18px 0 25px}
+ .final-night .event-title {display:flex; align-items:center; justify-content:center; gap:10px}
+ .final-night .event-title h1,.final-night #headline:not(.long-title) {font-size:26px; margin:0}
+ #finalStage {grid-template-columns:1fr}
+ .title-pair {padding:16px 0 10px}
+ .title-pair:before,.title-pair:after {display:none}
+ .title-time {padding:0}
+ .title-time .cup-clock {display:inline-block; margin-left:8px}
+ .title-time button {display:flex; margin:6px auto 0}
+ .title-match {font-size:clamp(22px,5vw,32px); gap:6px}
+}
+@media(max-width:480px) {
+ .title-match strong {flex-direction:column}
+ .title-match strong:last-child .crest {order:-1}
+ .title-time .cup-clock {font-size:12px}
+ #openingClock {font-size:12px}
+ #openingClock span {display:block}
+}
+#panel-honours {margin:4px 0 24px}
+.podium-stage {display:grid; grid-template-columns:1fr 1.1fr 1fr; align-items:end; justify-content:center; background:#031431 url("./assets/finals.webp") center bottom/cover no-repeat; text-align:center; color:white; padding:1.4% 17% 3.5%; margin:0 calc((100% - 100vw)/2); min-height:min(28vw,490px)}
+.podium-stage span {display:flex; align-items:center; gap:.5em; justify-content:center; font-size:clamp(21px,2.3vw,41px); font-weight:900; color:#e7efff; text-shadow:0 2px 6px #021431}
+.podium-stage span:before,.podium-stage span:after {content:""; width:18%; border-top:2px solid}
+.step-2 span {color:#ffd5ab}
+.step-0 span {color:#ffda56; font-size:clamp(25px,3.3vw,60px)}
+.podium-stage .cup-gold {margin:auto; width:clamp(48px,5vw,105px); height:auto}
+.podium-stage strong {font-size:clamp(27px,3.7vw,74px); font-weight:1000; display:block; line-height:1.3; margin:8px; overflow-wrap:anywhere; text-shadow:0 3px 7px #02112a}
+.step-0 strong {font-size:clamp(31px,4.6vw,84px)}
+.plinth {height:clamp(64px,6vw,120px); background:linear-gradient(112deg,#102957,#021027 75%); border-top:4px solid #ffdb80; display:grid; place-items:center; box-shadow:0 0 16px #0410217a}
+.plinth .crest {font-size:clamp(18px,1.9vw,38px)}
+.step-0 .plinth {height:clamp(80px,7.8vw,152px); box-shadow:0 0 24px #000833; position:relative}
+.step-0 .crest {font-size:clamp(22px,2.4vw,46px)}
+.honour-label {display:flex; justify-content:space-between; align-items:center; margin:25px 0 14px}
+.honour-label h3 {border-left:7px solid #003497; padding-left:12px; color:#031842; font-size:clamp(22px,2vw,34px); margin:0; line-height:1.1}
+.award-row,.hall-archive button {display:grid; align-items:center; color:#071d42; background:white; padding:14px 24px; border:0; border-radius:0; margin:0 0 3px; text-align:left; font-weight:800; font-size:clamp(18px,1.6vw,26px)}
+.award-row {grid-template-columns:24% 1fr auto; gap:16px}
+.award-row>b {display:flex; align-items:center; gap:.7em}
+.award-row>b svg {height:2em; width:2.2em; stroke:#986b05; stroke-width:3; stroke-linejoin:round; stroke-linecap:round; fill:none}
+.award-row span {border-left:1px solid #afc2df; padding-left:5%; overflow-wrap:anywhere}
+.hall-archive button {grid-template-columns:1fr auto; width:100%}
+.hall-archive button:hover {color:#003eb3; background:#f7fbff}
+#awardForm .award-choice {display:flex; align-items:center; gap:10px; padding:5px}
+#awardForm .award-choice input {min-height:20px; width:20px; height:20px}
+#awardForm fieldset {border:1px solid #c7d5ef; border-radius:8px}
+@media(max-width:760px) {
+ .podium-stage {padding:14px 5% 8%}
+ .podium-stage strong {font-size:clamp(19px,4.2vw,30px); margin:5px}
+ .step-0 strong {font-size:clamp(22px,5vw,38px)}
+ .podium-stage span {font-size:17px}
+ .step-0 span {font-size:21px}
+ .award-row {padding:12px; grid-template-columns:1fr auto; gap:6px}
+ .award-row span {grid-column:1; grid-row:2; border:none; padding-left:0; font-size:15px}
+ .award-row button {grid-column:2; grid-row:1 / 3; font-size:13px; white-space:nowrap; padding-inline:7px}
+ .award-row>b svg {width:28px; height:28px}
+ .hall-archive button {padding:14px}
+ .honour-label button {font-size:13px}
+}
+body:has(#panel-knockout:not(.hidden)),body:has(#panel-honours:not(.hidden)) {background:#e4effe}
+body:has(#panel-honours:not(.hidden)) .tab-bar,.final-night .tab-bar {background:#033693}
+body:has(#panel-honours:not(.hidden)) .tab-btn {color:white}
+body:has(#panel-honours:not(.hidden)) .tab-btn:is(.active,:hover) {color:#ffea17; border-color:currentColor}
+.title-match .crest,.plinth .crest {background:#1158b6; text-shadow:0 1px 1px #061937}
+.step-0 .crest {background:#057852}
+.step-2 .crest {background:#ad3121}
+.final-night .banner .poster {min-height:clamp(210px,15.3vw,285px)}
+@media (min-width:981px) {
+ #cupRoad {padding-top:38px; row-gap:24px}
+ .finals-heading {margin-bottom:6px}
+}
+@media (max-width:370px) {
+ .award-row button svg {display:none}
+ .award-row {grid-template-columns:minmax(0,1fr) auto}
+}
+#eventForm label[hidden] {display:none}
+#personal .mine-next {white-space:normal; overflow-wrap:anywhere; text-align:left; flex-wrap:wrap; gap:4px 14px; min-width:0}
+#personal .mine-next span {max-width:100%; text-wrap:balance}
+@media (max-width:560px) {
+  #personal .mine-next {flex-direction:column; align-items:flex-start}
+  #personal .mine-next span:first-child {font-size:14px}
+}
+.my-team-notes {font-size:14px; line-height:1.55; display:flex; align-items:center; gap:6px 24px; flex-wrap:wrap; border-top:1px solid #dce7f6; padding-top:10px; width:100%; overflow-wrap:anywhere}
+.my-team-notes b {color:#003c9b}
+.my-team-notes .ban-note {color:#99230d; font-weight:700}

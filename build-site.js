@@ -3,6 +3,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 const output = "dist";
 const runtime = [
+  "staff-invites.js", "staff-invites.css",
+  "finals.css", "finals.js",
+  "season-stats.js", "match-log.js", "score-feed.js", "assets/finals.webp",
+  "draw-sound.js",
+  "posters.js",
+  "draw-engine.js", "ceremony.js", "ceremony.css", "assets/stadium.webp", "assets/ball.webp",
+  "planner.js",
+  "roster.js",
+  "cup.js", "cup.css", "assets/trophy.webp", "assets/kick.webp",
   "styles.css", "dom-utils.js", "schedule-utils.js", "match-centre.js", "app.js", "rankings.js",
   "player-pool.js", "cloud-sync.js", "draw.html", "draw.js", "draw.css", "assets/hero.svg", "assets/sufa-logo.png"
 ];
@@ -18,6 +27,13 @@ function publish(source, target = source) {
 }
 runtime.forEach(file=>publish(file));
 let html = fs.readFileSync("index.html", "utf8");
+// UI availability only. Supabase still verifies accounts and enforces permissions.
+// Never put mail credentials in the build environment or browser bundle.
+if (process.env.SUFA_INVITE_SIGNUP === "verified") {
+  const marker = '<meta name="sufa-invite-signup" content="off" />';
+  if (!html.includes(marker)) throw Error("Missing invite registration marker");
+  html = html.replace(marker, '<meta name="sufa-invite-signup" content="verified" />');
+}
 for (const [pkg, file] of Object.entries(scripts)) {
   const dest = "vendor/" + path.basename(file);
   publish("node_modules/" + file, dest);

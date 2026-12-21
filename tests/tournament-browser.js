@@ -5,6 +5,13 @@ const path = require("node:path");
 const { chromium } = require(process.argv[2] || "playwright");
 const site = "http://127.0.0.1";
 const files = new Set(["index.html", "styles.css", "app.js", "dom-utils.js", "schedule-utils.js",
+  "staff-invites.js", "staff-invites.css",
+  "cup.js", "cup.css", "assets/trophy.webp", "assets/kick.webp",
+  "season-stats.js", "match-log.js", "score-feed.js", "assets/finals.webp",
+  "finals.css", "finals.js",
+  "posters.js",
+  "planner.js",
+  "roster.js",
   "player-pool.js", "cloud-sync.js", "rankings.js", "match-centre.js", "assets/sufa-logo.png", "assets/hero.svg"]);
 
 async function test(page) {

@@ -45,34 +45,37 @@ function section(from, to) {
   assert.ok(a >= 0 && b > a, "Missing fixture module " + from);
   return src.slice(a, b);
 }
-const state = { ...fixtures(9), currentSeason: "2027", canEdit: true, players: [], scorers: [], cards: [] };
+const state = { ...fixtures(9), currentSeason: "2027", canEdit: true, players: [], scorers: [], cards: [], cardRules: {} };
 state.matchSchedule = state.matches.map(m => ({ ...m }));
 state.knockoutSchedule = state.knockoutMatches.map(m => ({ ...m }));
 const elements = new Map();
 function el(id) {
   if (!elements.has(id)) elements.set(id, {
     value: "", textContent: "", innerHTML: "", classList: { toggle() {} },
-    closest: () => null, querySelector: child => el(id + child)
+    closest: () => null, querySelector: child => el(id + child), querySelectorAll: () => []
   });
   return elements.get(id);
 }
 let decision = true, tied = false, clears = 0, saves = 0, generate;
 const ctx = vm.createContext({
-  ScheduleUtils, DomUtils, state, alert() {}, mustAdmin: () => true,
+  ScheduleUtils, PitchPlan: require("../planner"), DomUtils, state, alert() {}, mustAdmin: () => true,
   window: { confirm: () => decision },
-  document: { getElementById: el, querySelector: s => el(s.slice(1)) },
+  document: { getElementById: el, querySelector: s => el(s.slice(1)), addEventListener() {} },
+  MatchLog: {visible: info => ({live:info?.live})}, Cup: {icon:()=>"",crest:()=>""},
+  matchMedia:()=>({matches:false}), scheduleKnockoutArrowDraw() {},
   teamStats: group => state["group" + group + "Teams"].map((team, i) => ({ team, pendingTie: tied && i === 0 })),
   persistChanges: async () => { saves++; return true; },
   clearSuspensionsForTeams: () => { clears++; },
-  bindIfExists: (selector, event, callback) => { generate = callback; },
+  bindIfExists: (selector, event, callback) => { if (selector === "#generateScheduleBtn") generate = callback; },
   populateTeamSelects() {}, drawKnockoutArrows() {}
 });
 vm.runInContext([
+  fs.readFileSync(require.resolve("../finals.js"), "utf8"),
   section("function isGroupComplete(", "function drawKnockoutArrows("),
   section("function matchDateEditor(", "function renderUpcoming("),
   section("function renderKnockoutInputs(", "function renderScorers("),
   section("function canChangeGroupResults(", "function bindEvents("),
-  section('  bindIfExists("#generateScheduleBtn"', '  bindIfExists("#resetSeasonBtn"')
+  section('  async function createSchedule(', '  bindIfExists("#resetSeasonBtn"')
 ].join("\n"), ctx);
 
 function act(m, action, scores = [], date = m.date) {
@@ -91,8 +94,7 @@ async function run() {
   const teams = m => Object.values(ctx.getKnockoutMatchTeams(m.id));
   assert.deepEqual(teams(q1), [null, null]);
   ctx.renderKnockout();
-  assert.equal(el("qf2-home.ko-seed").textContent, "B2");
-  assert.equal(el("qf2-home.ko-team-name").textContent, "待定");
+  assert.match(el("cupRoad").innerHTML, /id="qf2-home"[^>]*><span class="road-seed">B2<\/span><span class="ko-team-name">待定</);
   ctx.renderKnockoutInputs();
   assert.ok(!el("knockoutInputList").innerHTML.includes("5月11"));
   assert.ok(el("knockoutInputList").innerHTML.includes("对阵待定"));
@@ -160,9 +162,9 @@ async function run() {
   await act(final, "save-ko", [3, 3, 3, 4]);
   assert.equal(ctx.getMatchWinner(final).winner, "away");
   ctx.renderKnockout();
-  assert.equal(el("teamChampion").textContent, "队6");
-  assert.equal(el("teamThirdPlace").textContent, "队7");
-  assert.equal(el("final-home.ko-score").textContent, "3(3)");
+  assert.match(el("cupRoad").innerHTML, /id="teamChampion">队6</);
+  assert.match(el("cupRoad").innerHTML, /id="teamThirdPlace">队7</);
+  assert.match(el("cupRoad").innerHTML, /id="final-home"[^>]*>.*?class="ko-score">3\(3\)</);
   el("teamNamesInputA").value = state.groupATeams.join("\n");
   el("teamNamesInputB").value = state.groupBTeams.join("\n");
   const before = JSON.stringify(state);
@@ -171,9 +173,9 @@ async function run() {
   state.matches = [];
   state.knockoutMatches = [];
   ctx.renderKnockout();
-  assert.equal(el("teamChampion").textContent, "—");
-  assert.equal(el("final-home.ko-score").textContent, "—");
-  assert.equal(el("qf2-home.ko-team-name").textContent, "待定");
+  assert.match(el("cupRoad").innerHTML, /id="teamChampion">—</);
+  assert.match(el("cupRoad").innerHTML, /id="final-home"[^>]*>.*?class="ko-score">—</);
+  assert.match(el("cupRoad").innerHTML, /id="qf2-home"[^>]*>.*?class="ko-team-name">待定</);
   state.players = [{ team_name: "队1", player_name: "样例" }];
   el("groupStartDate").value = "2027-12-31";
   await generate();

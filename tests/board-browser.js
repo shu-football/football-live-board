@@ -8,8 +8,15 @@ const { chromium } = require(process.argv[2] || "playwright");
 const root = path.resolve(__dirname, "..");
 const output = process.argv[3];
 const files = new Set(["index.html", "styles.css", "app.js", "dom-utils.js", "schedule-utils.js",
+  "staff-invites.js", "staff-invites.css",
+  "cup.js", "cup.css", "assets/trophy.webp", "assets/kick.webp",
+  "season-stats.js", "match-log.js", "score-feed.js", "assets/finals.webp",
+  "finals.css", "finals.js",
+  "posters.js",
+  "planner.js",
+  "roster.js",
   "player-pool.js", "cloud-sync.js", "rankings.js", "match-centre.js", "assets/sufa-logo.png", "assets/hero.svg"]);
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp" };
 const server = http.createServer(async (req, res) => {
   const file = new URL(req.url, "http://127.0.0.1").pathname.slice(1) || "index.html";
   if (req.method !== "GET" || !files.has(file)) return res.writeHead(404).end();
@@ -36,6 +43,12 @@ async function test(page, origin) {
     await page.goto(origin + "/" + suffix);
     await page.waitForFunction(y => document.querySelector("#heroYear")?.textContent === y, year);
     assert.equal(await $("#seasonSelector").inputValue(), year);
+    assert.equal(await page.evaluate(async () => {
+      const art = new Image();
+      art.src = document.body.classList.contains("champions") ? "/assets/trophy.webp" : "/assets/kick.webp";
+      await art.decode();
+      return art.naturalWidth > 1000;
+    }), true);
   };
   async function widthCheck(name) {
     const dimensions = await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth]);

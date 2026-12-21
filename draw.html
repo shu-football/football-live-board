@@ -7,6 +7,7 @@
   <title>学院杯抽签台 · 上海大学足球协会</title>
   <link rel="icon" href="./assets/sufa-logo.png" />
   <link rel="stylesheet" href="./draw.css" />
+  <link rel="stylesheet" href="./ceremony.css" />
 </head>
 <body>
   <header>
@@ -21,7 +22,7 @@
   <div class="banner">
     <div class="wrap poster">
       <div>
-        <div class="kicker">SHU　/　COLLEGE CUP</div>
+        <div class="kicker">SUFA　/　COLLEGE CUP</div>
         <h1>学院杯抽签台</h1>
       </div>
       <div class="total"><strong id="drawCount">00</strong>支球队</div>
@@ -30,13 +31,31 @@
   <main class="wrap">
     <section class="roster">
       <h2><label for="drawTeamInput">参赛名单</label></h2>
-      <p id="rosterHint">每行一支球队，至少 8 支。空行会自动忽略。</p>
+      <p id="rosterHint">每行一队，8–16 队。抽签后可复制结果或返回排赛。</p>
+      <div id="drawSources" class="draw-options">
+        <input id="drawFile" type="file" accept=".xlsx,.xls" hidden>
+        <button id="drawRead" class="secondary">Excel 取队名</button>
+        <button id="practice" class="secondary">15 队演练</button>
+      </div>
+      <p id="fileFeedback" role="status"></p>
       <textarea id="drawTeamInput" aria-describedby="rosterHint drawStatus" spellcheck="false" rows="9" placeholder="材料&#10;计算机&#10;机自&#10;力工&#10;中欧&#10;延长&#10;悉商&#10;未来技术"></textarea>
       <div class="settings">
         <label><input type="checkbox" id="skipAnimation" />跳过动画</label>
         <button id="resetDrawBtn" class="plain" disabled>清空名单</button>
       </div>
-      <button id="startDrawBtn" class="start" disabled>开始抽签</button>
+      <div class="draw-sound">
+        <label><input type="checkbox" id="drawSounds" checked>音效</label>
+        <input id="soundLevel" aria-label="抽签音量" type="range" min="0" max="100" value="35" step="5">
+        <output id="volumeLabel" for="soundLevel">35%</output>
+        <button type="button" class="secondary" id="trySound">试听</button>
+      </div>
+      <p id="soundFeedback" role="status"></p>
+      <button id="resumeCeremony" hidden>继续上次抽签</button>
+      <button id="enterCeremony" class="start" disabled>领队逐队抽签</button>
+      <div class="draw-options">
+        <button id="enterPhysical" class="secondary" disabled>线下签录入</button>
+        <button id="startDrawBtn" class="secondary" disabled>一键快抽</button>
+      </div>
       <p id="drawStatus" role="status"></p>
     </section>
     <section id="drawDisplaySection" aria-labelledby="drawHeading">
@@ -45,9 +64,11 @@
         <div id="drawResultSection" hidden>
           <button id="redrawBtn" class="secondary">重新抽签</button>
           <button id="exportResultBtn">复制结果</button>
+          <button class="secondary" id="saveDrawImage">保存分组图</button>
+          <button id="returnGroups" hidden>带回排赛</button>
         </div>
       </div>
-      <p>随机分为两组，奇数时 A 组多一队。每组前四名晋级八强。</p>
+      <p id="drawEstimate">每组前四名晋级八强。队数为奇数时，电子抽签随机决定哪组多一队。</p>
       <div class="groups">
         <div class="group">
           <h3><b>A</b>组<span id="countA"></span></h3>
@@ -60,10 +81,45 @@
       </div>
       <p id="copyStatus" role="status"></p>
       <textarea id="manualCopy" rows="5" readonly aria-label="手动复制分组结果" hidden></textarea>
-      <p class="note">抽签结果不会自动写入赛季。请复制保存，再由管理员录入看板。</p>
+      <p class="note">抽签结果不会自动发布。从球员库进入的管理员可将分组带回看板，核对后再生成赛程。</p>
     </section>
   </main>
+  <dialog id="ceremony" aria-labelledby="stageHeading">
+    <div class="stage">
+      <div class="stage-top">
+        <div class="stage-brand"><img src="./assets/sufa-logo.png" alt="" width="43" height="43"><div>上海大学足球协会<small>SHU FOOTBALL ASSOCIATION</small></div></div>
+        <h2 id="stageHeading">学院杯分组抽签</h2>
+        <div class="stage-tools"><button id="stageMute">静音</button><button id="stageFull">全屏</button><button id="stageClose">收起</button></div>
+      </div>
+      <div class="stage-core">
+        <section class="stage-side"><h3><b>A</b> 组<span id="capacityA"></span></h3><ol id="boardA"></ol></section>
+        <div class="stage-lottery">
+          <div id="progressText"></div>
+          <div id="teamArea"><select aria-label="当前领队" id="activeCaptain"></select></div>
+          <div id="lotteryBall">
+            <button aria-label="揭晓签位" id="openBall"><i></i><i></i></button>
+            <strong id="ticket" aria-live="polite"></strong>
+          </div>
+          <select id="paperTicket" hidden aria-label="现场抽中的签位"></select>
+          <button class="stage-action" id="stageAction"></button>
+          <div id="stageNote" role="status"></div>
+          <button id="correctTicket" hidden>撤回刚才的录入</button>
+        </div>
+        <section class="stage-side"><h3><b>B</b> 组<span id="capacityB"></span></h3><ol id="boardB"></ol></section>
+      </div>
+      <div class="stage-bottom">
+        <span id="formatInfo"></span><span id="storageNote"></span>
+      </div>
+    </div>
+  </dialog>
+  <template id="tool-XLSX" data-src="./vendor/xlsx.full.min.js"></template>
+  <script src="./dom-utils.js"></script>
+  <script src="./player-pool.js"></script>
   <script src="./schedule-utils.js"></script>
+  <script src="./draw-engine.js"></script>
+  <script src="./draw-sound.js"></script>
+  <script src="./posters.js"></script>
+  <script src="./ceremony.js"></script>
   <script src="./draw.js"></script>
 </body>
 </html>

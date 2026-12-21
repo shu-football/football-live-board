@@ -52,6 +52,18 @@ const ScheduleUtils = (() => {
     return Array.isArray(score) && score.length === 2 && score.every(n => Number.isSafeInteger(n) && n >= 0);
   }
 
+  function validateCup(groupA, groupB) {
+    if (groupA.length + groupB.length > 16) return "学院杯最多 16 队，请先核对参赛名单。";
+    return validateGroups(groupA, groupB);
+  }
+
+  function sizeSummary(a, b) {
+    const count = a * (a - 1) / 2 + b * (b - 1) / 2;
+    const byes = [a%2 ? "A" : "", b%2 ? "B" : ""].filter(Boolean);
+    return (a+b) + " 队 · 小组 " + count + " 场 + 淘汰 8 场，共 " + (count+8) + " 场" +
+      (byes.length ? " · " + byes.join("、") + " 组每轮轮空 1 队" : "");
+  }
+
   function completeRoundRobin(teams, matches) {
     if (teams.length < 4 || matches.length !== teams.length * (teams.length - 1) / 2) return false;
     const roster = new Set(teams);
@@ -129,7 +141,7 @@ const ScheduleUtils = (() => {
   }
 
   return { shuffle, splitGroups, generateRoundRobin, generateKnockoutBracket, generateSeasonConfig,
-    validateGroups, isMatchDate, validScore, completeRoundRobin };
+    validateGroups, validateCup, sizeSummary, isMatchDate, validScore, completeRoundRobin };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = ScheduleUtils;

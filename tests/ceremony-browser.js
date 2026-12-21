@@ -1,0 +1,102 @@
+// Usage: node tests/ceremony-browser.js <Playwright path> [screenshot folder]
+const assert=require("node:assert/strict");
+const path=require("node:path");
+const run=require("./local-site");
+const folder=process.argv[3];
+const teams=["青岚学院","云川学院","星海学院","松江学院","东河学院","知行学院","望舒学院","明理学院","长风学院","白露学院","南湖学院","墨林学院","朝阳学院","海棠学院","远山学院","山海学院"];
+run(async (page,$,alerts)=>{
+  const capture=async name=>{if(folder) await page.screenshot({path:path.join(folder,name+".png")});};
+  const fill=n=>$("#drawTeamInput").fill(teams.slice(0,n).join("\n"));
+  const fit=async()=>assert.ok(await page.evaluate(()=>{
+    const box=document.querySelector("#ceremony");
+    return box.scrollWidth<=innerWidth+1&&(innerWidth<960||box.scrollHeight<=innerHeight+2);
+  }),"stage overflow");
+  await page.setViewportSize({width:1536,height:864});
+  await $("#openDraw").click();
+  await $("#enterCeremony").waitFor();
+  await $("#drawTeamInput").fill(teams.concat("第十七队").join("\n"));
+  assert.ok(await $("#enterCeremony").isDisabled() && await $("#startDrawBtn").isDisabled());
+  await fill(15);
+  await capture("ceremony-setup");
+  await $("#enterCeremony").click();
+  await fit();
+  await $("#activeCaptain").selectOption(teams[4]);
+  await page.keyboard.press("Space");
+  await $("#ticket:not(:empty)").waitFor();
+  const chosen=await $("#ticket").textContent();
+  assert.equal(await $(".stage-side li.occupied").count(),1);
+  await page.reload();
+  await $("#resumeCeremony").click();
+  assert.equal(await $("#ticket").textContent(),chosen);
+  assert.equal(await $("#activeCaptain").inputValue(),teams[4]);
+  for(let i=1;i<8;i++){
+    await $("#stageAction").click();
+    await $("#openBall").click();
+  }
+  await fit();
+  await capture("ceremony-reveal");
+  await $("#stageAction").click();
+  await capture("ceremony-ready");
+  await page.setViewportSize({width:390,height:844});
+  await fit();
+  await capture("ceremony-mobile");
+  await page.setViewportSize({width:1280,height:720});
+  await fit();
+  await $("#openBall").click();
+  await fit();
+  for(let i=9;i<15;i++){
+    await $("#stageAction").click();
+    await $("#stageAction").click();
+  }
+  assert.equal(await $(".stage-side li.occupied").count(),15);
+  await $("#stageAction").click();
+  assert.ok(await $("#drawResultSection").isVisible());
+  assert.deepEqual((await $(".revealed").allTextContents()).sort(),teams.slice(0,15).sort());
+  const original=await $(".revealed").allTextContents();
+  await page.evaluate(()=>{window.confirm=()=>false;});
+  for (const selector of ["#enterCeremony","#enterPhysical"]) {
+    await $(selector).click();
+    assert.ok(await $("#ceremony").isHidden());
+    assert.ok(await $("#drawResultSection").isVisible());
+    assert.deepEqual(await $(".revealed").allTextContents(),original);
+  }
+  await page.evaluate(()=>{delete window.confirm;});
+  const png=page.waitForEvent("download");
+  await $("#saveDrawImage").click();
+  const download=await png;
+  assert.ok(download.suggestedFilename().includes("分组结果"));
+  if(folder) await download.saveAs(path.join(folder,"draw-share.png"));
+  await $("#returnGroups").click();
+  await $("#previewPlan").waitFor();
+  assert.match(await $("#scheduleEstimate").innerText(),/57 场/);
+  assert.equal(await page.evaluate(()=>state.matches.length+state.players.length),0);
+  await $("#previewPlan").click();
+  assert.equal(await $(".plan-scroll tbody tr").count(),57);
+  await capture("plan-15");
+  await $("#cupDialog .dialog-actions [data-close]").click();
+  assert.equal(await page.evaluate(()=>state.matches.length),0);
+  await $("#openDraw").click();
+  await fill(16);
+  await $("#enterPhysical").click();
+  await $("#paperTicket").selectOption("B2");
+  await $("#stageAction").click();
+  assert.equal(await $("#ticket").textContent(),"B2");
+  await $("#correctTicket").click();
+  assert.equal(await $(".stage-side li.occupied").count(),0);
+  await $("#paperTicket").selectOption("A8");
+  await $("#stageAction").click();
+  await $("#stageAction").click();
+  assert.equal(await $("#paperTicket option[value=A8]").count(),0);
+  await page.keyboard.press("Escape");
+  assert.ok(await $("#ceremony").isHidden());
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await $("#skipAnimation").uncheck();
+  await $("#enterCeremony").click();
+  await $("#openBall").click();
+  await page.keyboard.press("Space");
+  assert.ok(await $("#stageAction").isDisabled());
+  await $("#ticket:not(:empty)").waitFor();
+  assert.equal(await $(".stage-side li.occupied").count(),1);
+  assert.ok(alerts.some(s=>s.includes("替换原记录")));
+  console.log("Ceremony: 15-team full draw, reload, keyboard, 16-team manual, undo, motion lock, 17-team limit, return, preview and cancel OK");
+}).catch(e=>{ console.error(e);process.exitCode=1; });

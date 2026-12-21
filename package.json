@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "node build-site.js",
-    "test": "node --test tests/cloud.test.js tests/player-pool.test.js tests/rankings.js tests/schedule.js tests/run-tests.js"
+    "test": "node --test tests/cloud.test.js tests/player-pool.test.js tests/rankings.js tests/schedule.js tests/run-tests.js tests/competition.test.js tests/staff-invites.test.js tests/season-stats.test.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.120.1",

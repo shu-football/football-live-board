@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
 const path = require("node:path");
-const { chromium } = require("playwright");
+const { chromium } = require(process.argv[2] || "playwright");
 
 (async () => {
   const browser = await chromium.launch({ channel: "msedge", headless: true });
@@ -31,8 +31,7 @@ const { chromium } = require("playwright");
     assert.ok(!(await roster.isEditable()));
     assert.ok(await results.isHidden());
     await results.waitFor({ state: "visible" });
-    assert.equal(await page.locator("#slotsA .revealed").count(), 5);
-    assert.equal(await page.locator("#slotsB .revealed").count(), 4);
+    assert.deepEqual([await page.locator("#slotsA .revealed").count(),await page.locator("#slotsB .revealed").count()].sort(), [4,5]);
     assert.deepEqual((await page.locator(".revealed").allTextContents()).sort(), names.slice().sort());
     assert.ok(await reset.isEnabled());
     assert.ok(await roster.isEditable());

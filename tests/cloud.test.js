@@ -19,7 +19,11 @@ function fixture(a = 6, b = 7) {
   return CloudSync.buildSeasonSnapshot({
     currentSeason: "2027", groupATeams, groupBTeams, matches, knockoutMatches,
     players: [], scorers: [], cards: [{ id: "item", team: "B1", player: "P", red: 1, yellow: 0, suspended: true }],
-    cardRules: { yellowThreshold: 3, servedReds: { item: 0 }, tieDecisions: { A: ["A2", "A1"] } }
+    cardRules: { yellowThreshold: 3, servedReds: { item: 0 }, tieDecisions: { A: ["A2", "A1"] },
+      fixtures: {
+        [matches[0].id]: {time:"17:00",venue:"北一",live:{phase:"下半场",score:[1,0]}},
+        [matches.at(-1).id]: {time:"18:00",venue:"北二",events:[{type:"goal",minute:10,player:"P",side:"away"}]}
+      } }
   });
 }
 
@@ -41,7 +45,7 @@ function fakeServer(snapshot, issues = {}) {
         in() { return Promise.resolve({ error: null }); },
         maybeSingle() {
           if (issues.failed === name) return Promise.resolve({ error: new Error("failed") });
-          if (name === "admin_users") return Promise.resolve({ data: { role: "admin" } });
+          if (name === "admin_users") return Promise.resolve({ data: issues.unlisted?null:{role: issues.role || "admin"} });
           return Promise.resolve({ data: mutation && issues.lostClaim ? null : snapshot.seasonConfig });
         },
         then(resolve) {
@@ -66,6 +70,8 @@ for (const [a, b] of [[6, 7], [7, 6], [8, 8], [5, 9]]) {
     assert.deepEqual(CloudSync.planTableSync(copy.tables.matches, source.tables.matches), { upsertRows: [], deleteIds: [] });
     assert.deepEqual(copy.tables.knockout_matches, source.tables.knockout_matches);
     assert.deepEqual(copy.seasonConfig.card_rules, source.seasonConfig.card_rules);
+    assert.deepEqual(view.cardRules.fixtures[view.matches[0].id].live.score,[1,0]);
+    assert.equal(view.cardRules.fixtures[view.matches.at(-1).id].events[0].minute,10);
     assert.deepEqual([view.groupATeams.length, view.groupBTeams.length], [a, b]);
     assert.equal(view.cards[0].suspended, true);
     assert.equal(view.knockoutMatches.at(-1).date, "2027-05-24");
@@ -130,6 +136,7 @@ test("revision check precedes all table writes, including deliberate deletions",
 // Evaluate just the page handlers under test; no browser, network or real client.
 const app = fs.readFileSync(require.resolve("../app.js"), "utf8").replaceAll("\r", "");
 function handlers(names, sandbox) {
+  sandbox.ScoreFeed ??= {accept:()=>true, label:()=>{}};
   const code = names.map((name) => {
     const body = app.match(new RegExp("^(?:async )?function " + name + "\\([^\\n]*\\{\\n[\\s\\S]*?^}", "m"));
     assert.ok(body, name);
@@ -226,8 +233,8 @@ function bootContext(issues = {}, search = "") {
   server.auth = { getSession: async () => ({ data: { session: issues.loggedIn ? { user: { email: "example" } } : null } }) };
   const state = { currentSeason: "2026", canEdit: false };
   return handlers(["requestedSeason", "cleanSeasons", "tryInitSupabase", "clearAdminSession",
-    "refreshAuth", "loadCloudData", "loadMatchMediaCloud", "useOfflineSeason"], {
-    CloudSync, state, server, seasonRequest: 0, cloudBaseline: null, AbortController, URLSearchParams,
+    "refreshAuth", "loadAdminUsers", "loadCloudData", "loadMatchMediaCloud", "useOfflineSeason"], {
+    CloudSync, state, server, seasonRequest: 0, cloudBaseline: null, boardCloudClient:null, AbortController, URLSearchParams,
     SUPABASE_URL: "mock", SUPABASE_ANON_KEY: "mock", loadLocal: () => false, saveLocal() {},
     updateModeUI() {}, normalizeState() {}, saveKnownSeasons() {},
     window: {
@@ -236,6 +243,87 @@ function bootContext(issues = {}, search = "") {
     }
   });
 }
+
+test("offline public view never takes practice results or private rosters as a published score", () => {
+  const cache = new Map([["2027",JSON.stringify({season:"2027",matches:[{id:"practice"}],players:[{}]})]]);
+  const state={mode:"offline",currentSeason:"2027"};
+  const ctx=handlers(["loadLocal"],{state,storageKey:y=>y,localStorage:{getItem:k=>cache.get(k)}});
+  assert.equal(ctx.loadLocal(),false);
+  assert.equal(state.matches.length+state.players.length,0);
+  cache.set("2027_public",JSON.stringify({season:"2027",matches:[{id:"published"}],players:[{}]}));
+  assert.equal(ctx.loadLocal(),true);
+  assert.equal(state.matches[0].id,"published");
+  assert.equal(state.players.length,0);
+  state.mode="local";
+  assert.equal(ctx.loadLocal(),true);
+  assert.equal(state.matches[0].id,"practice");
+});
+
+test("staff: no self-change, owner override, invalid role, duplicate, cancellation or stale overwrite", async () => {
+  let accept=true, result;
+  const calls=[];
+  const table={
+    insert(values){calls.push(["insert", values]);return this;},
+    update(values){calls.push(["update", values]);return this;},
+    eq(...args){calls.push(args);return this;},
+    select(){return this;},maybeSingle(){return {data:result};}
+  };
+  const state={mode:"cloud",canManageAdmins:true,adminRole:"owner",currentUserEmail:"me@example.invalid",
+    supabase:{from:name=>{assert.equal(name,"admin_users");return table;}}};
+  const {changeStaff:change}=handlers(["changeStaff"],{state,window:{confirm:()=>accept},loadAdminUsers(){},renderAdminUsers(){}});
+  const email="test@example.invalid", admin={email,role:"admin",is_active:true};
+  await assert.rejects(change("not-an-email","admin",true),/邮箱/);
+  await assert.rejects(change(state.currentUserEmail.toUpperCase(),"admin",true),/本人/);
+  await assert.rejects(change(email,"admin",true,{...admin,role:"owner"}),/超级/);
+  await assert.rejects(change(email,"owner",true),/超级/);
+  await assert.rejects(change(email,"admin",true,admin),/未变化/);
+  state.adminRole="admin";
+  await assert.rejects(change(email,"admin",true));
+  state.adminRole="owner";
+  accept=false;
+  assert.equal(await change(email,"admin",true),false);
+  assert.deepEqual(calls,[]);
+  accept=true;result=admin;
+  assert.equal(await change(email,"admin",true),true);
+  assert.equal(calls[0][0],"insert");
+  result=null;
+  await assert.rejects(change(email,"admin",false,admin),/无法确认/);
+  assert.deepEqual(calls.slice(-3),[["email",email],["role","admin"],["is_active",true]]);
+  result={...admin,role:"media_editor"};
+  assert.equal(await change(email,"media_editor",true,admin),true);
+});
+
+test("viewer refresh keeps scores on timeout, drops stale requests and never reads a roster or writes", async () => {
+  for (const mode of ["ok","failed","truncated","late","admin","new-login","offline"]) {
+    const ctx=bootContext();
+    await ctx.tryInitSupabase();
+    const src=fixture();
+    src.tables.matches[0].home_score=2;
+    src.tables.matches[0].away_score=1;
+    const server=fakeServer(src,{failed:mode==="failed"?"matches":null,truncated:mode==="truncated"?"matches":null});
+    const button={disabled:false};
+    const notes=[];
+    let rendered=0;
+    ctx.state.supabase=server;
+    if (mode==="admin") ctx.state.canEdit=true;
+    if (mode==="offline") ctx.state.mode="offline";
+    handlers(["canRefreshScores","refreshScores"],Object.assign(ctx,{
+      document:{getElementById:()=>button},renderAll:()=>rendered++,Cup:{message:m=>notes.push(m)}
+    }));
+    const pending=ctx.refreshScores();
+    if (mode==="late") ctx.seasonRequest++;
+    if (mode==="new-login") ctx.state.adminRole="owner";
+    await Promise.all([pending,ctx.refreshScores()]);
+    assert.equal(button.disabled,false);
+    assert.equal(rendered,mode==="ok"?1:0);
+    if (mode==="ok") assert.deepEqual(ctx.state.matches[0].score,[2,1]);
+    else assert.equal(ctx.state.matches[0].score,null);
+    if (["failed","truncated"].includes(mode)) assert.match(notes[0],/保留/);
+    assert.equal(server.reads.length,["admin","offline"].includes(mode)?0:5);
+    assert.ok(!server.reads.includes("players"));
+    assert.deepEqual(server.writes,[]);
+  }
+});
 
 test("boot selects the latest configured season rather than a newer empty draft", async () => {
   const ctx = bootContext();
@@ -259,6 +347,19 @@ test("admin rights require a complete read; neither auth nor roster failure gran
     assert.equal(ctx.server.reads.includes("players"), failed !== "admin_users");
     assert.equal(ctx.state.mode, failed === "players" ? "offline" : "cloud");
     assert.deepEqual(ctx.server.writes, []);
+  }
+});
+
+test("role checks: only owners manage staff, media cannot load rosters; unlisted or unknown users stay read-only", async () => {
+  for (const role of ["owner","admin","media_editor","unlisted","unknown"]) {
+    const ctx=bootContext({loggedIn:true,role,unlisted:role==="unlisted"});
+    await ctx.tryInitSupabase();
+    assert.equal(ctx.state.canEdit,["owner","admin","media_editor"].includes(role),role);
+    assert.equal(ctx.state.isMediaOnly,role==="media_editor",role);
+    assert.equal(ctx.state.canManageAdmins,role==="owner",role);
+    assert.equal(ctx.server.reads.includes("players"),["owner","admin"].includes(role),role);
+    assert.equal(ctx.server.reads.filter(t=>t==="admin_users").length,role==="owner"?2:1,role);
+    assert.equal(ctx.server.writes.length,0);
   }
 });
 
