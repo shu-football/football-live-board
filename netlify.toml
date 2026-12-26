@@ -6,6 +6,9 @@
   NODE_VERSION = "22"
   NPM_FLAGS = "--ignore-scripts --no-audit --no-fund"
 
+[functions."cup-2027"]
+  included_files = ["app.js"]
+
 [[headers]]
   for = "/*"
   [headers.values]
