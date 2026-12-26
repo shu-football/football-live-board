@@ -1,5 +1,5 @@
 [build]
-  command = "npm run build"
+  command = "node netlify/build.cjs"
   publish = "dist"
 
 [build.environment]
@@ -7,7 +7,8 @@
   NPM_FLAGS = "--ignore-scripts --no-audit --no-fund"
 
 [functions."cup-2027"]
-  included_files = ["app.js"]
+  node_bundler = "esbuild"
+  external_node_modules = ["@supabase/supabase-js"]
 
 [[headers]]
   for = "/*"
