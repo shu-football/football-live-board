@@ -12,14 +12,24 @@ run(async (page,$,dialogs)=>{
   assert.equal(await $("#headline").textContent(),"机自夺冠");
   await $('[data-tab="honours"]').click();
   assert.deepEqual(await $(".team-shot img").evaluateAll(images=>images.map(img=>img.alt)),
-    ["冠军 · 机电工程与自动化学院颁奖合照","亚军 · 悉尼工商学院颁奖合照","季军 · 文法体联队颁奖合照"]);
+    ["亚军 · 悉尼工商学院颁奖合照","冠军 · 机电工程与自动化学院颁奖合照","季军 · 文法体联队颁奖合照"]);
   await $(".team-shot img").evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
+  const centred=el=>{
+    const box=el.getBoundingClientRect(), strip=el.parentElement.getBoundingClientRect();
+    return Math.abs(box.left+box.width/2-strip.left-strip.width/2)<1;
+  };
+  assert.ok(await $('.team-shot[data-shot="0"]').evaluate(centred));
+  const [silver,gold,bronze]=await $(".team-shot").evaluateAll(cards=>cards.map(el=>el.getBoundingClientRect().height));
+  assert.ok(Math.abs(silver-bronze)<1 && gold>silver);
   assert.equal(await page.evaluate(()=>Spectator.podiumPhotos(["悉商","机自","文法体"]).length),0);
   assert.equal(await page.evaluate(()=>Spectator.personalAwards(["悉商","机自","文法体"])),null);
   assert.deepEqual(await $(".award-feature strong").allTextContents(),["艾力西尔","吴昊儒"]);
   assert.deepEqual(await $(".award-feature span").allTextContents(),["文法体 · 10 号 · 11 球","机自 · 7 号"]);
   await $(".award-shot img").evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
   await page.setViewportSize({width:375,height:812});
+  assert.deepEqual(await $(".medal-picker button").allTextContents(),["亚军 · 悉商","冠军 · 机自","季军 · 文法体"]);
+  assert.ok(await $('.medal-picker [aria-pressed="true"]').evaluate(centred));
+  assert.match(await $(".team-shot:visible img").getAttribute("src"),/2026-gold\.jpg$/);
   await $(".award-shot.star").click();
   assert.match(await $(".shot-view img").getAttribute("src"),/2026-mvp\.png$/);
   assert.match(await $(".shot-view strong").innerText(),/吴昊儒 · 机自 7 号/);
@@ -70,8 +80,12 @@ run(async (page,$,dialogs)=>{
   await $(".zoom-toggle").click();
   assert.ok(await $(".shot-frame").evaluate(el=>el.scrollWidth>el.clientWidth));
   await page.keyboard.press("ArrowRight");
-  assert.match(await $(".shot-view img").getAttribute("src"),/2026-bronze\.jpg$/);
+  assert.match(await $(".shot-view img").getAttribute("src"),/2026-gold\.jpg$/);
   assert.equal(await $(".shot-frame.zoomed").count(),0);
+  await $('.shot-view [aria-label="下一张"]').click();
+  assert.match(await $(".shot-view img").getAttribute("src"),/2026-bronze\.jpg$/);
+  await page.keyboard.press("ArrowLeft");
+  assert.match(await $(".shot-view strong").textContent(),/^冠军 · 机电工程与自动化学院$/);
   await page.keyboard.press("Escape");
   await page.setViewportSize({width:1280,height:720});
   await $('[data-tab="fixtures"]').click();

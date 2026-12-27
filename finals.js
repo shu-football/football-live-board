@@ -243,19 +243,23 @@ const Finals = (() => {
     return {complete,podium,candidates,boot,star,teams,portraits};
   }
   const medals=["冠军","亚军","季军"];
+  const podiumOrder=[1,0,2]; // Left to right; archived records and medal IDs stay in rank order.
   const expandIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>';
   let photoIndex=0;
   function teamPhotos(rows) {
     if (!rows.length) return "";
     return '<section class="team-photos" aria-label="颁奖合照">'+
       '<div class="honour-label"><h3>颁奖合照</h3><small>来源：上大足球</small></div>'+
-      '<div class="medal-picker" role="group" aria-label="选择合照">'+rows.map((r,i)=>
-        '<button type="button" data-medal="'+i+'" aria-pressed="'+(photoIndex===i)+'">'+medals[i]+' · '+esc(r.team)+'</button>'
-      ).join("")+'</div><div class="photo-strip">'+rows.map((r,i)=>{
+      '<div class="medal-picker" role="group" aria-label="选择合照">'+podiumOrder.map(i=>
+        '<button type="button" data-medal="'+i+'" aria-pressed="'+(photoIndex===i)+'">'+medals[i]+' · '+esc(rows[i].team)+'</button>'
+      ).join("")+'</div><div class="photo-strip">'+podiumOrder.map(i=>{
+        const r=rows[i];
         const alt=medals[i]+' · '+esc(r.college)+'颁奖合照';
+        const wide=i===1;
+        const image='<img loading="lazy" decoding="async" src="'+esc(r.photo)+'" alt="'+alt+'" width="1080" height="'+(wide?607:810)+'">';
         return '<button type="button" class="team-shot" data-shot="'+i+'" data-selected="'+(photoIndex===i)+
           '" aria-haspopup="dialog" aria-label="放大查看'+alt+'">'+
-          '<img loading="lazy" decoding="async" src="'+esc(r.photo)+'" alt="'+alt+'" width="1080" height="'+(i===1?607:810)+'">'+
+          (wide?'<picture class="wide-shot" style="--photo:url(&quot;'+esc(r.photo)+'&quot;)">'+image+'</picture>':image)+
           '<span><b>'+medals[i]+'</b>'+esc(r.college)+
           expandIcon+'</span></button>';
       }).join("")+'</div></section>';
@@ -266,7 +270,8 @@ const Finals = (() => {
     panel.querySelectorAll("[data-medal]").forEach(b=>b.setAttribute("aria-pressed",Number(b.dataset.medal)===i));
     panel.querySelectorAll("[data-shot]").forEach(b=>b.dataset.selected=Number(b.dataset.shot)===i);
   }
-  function enlarge(rows,index,personal=false) {
+  function enlarge(rows,selected,personal=false) {
+    let index=personal?selected:podiumOrder.indexOf(selected);
     Cup.open(personal?"个人荣誉":"颁奖合照",'<div class="shot-view"><div class="shot-frame"><img alt="" draggable="false"></div><nav aria-label="查看照片">'+
       '<button type="button" class="secondary" aria-label="上一张">'+Cup.icon("arrow")+'</button>'+
       '<strong aria-live="polite"></strong><button type="button" class="secondary zoom-toggle">放大</button>'+
@@ -293,7 +298,8 @@ const Finals = (() => {
     const show=i=>{
       setZoom(false);
       index=(i+rows.length)%rows.length;
-      const r=rows[index], label=personal?r.label:medals[index]+" · "+r.college;
+      const rank=personal?index:podiumOrder[index];
+      const r=rows[rank], label=personal?r.label:medals[rank]+" · "+r.college;
       img.alt=label+(personal?"":"颁奖合照");
       frame.classList.toggle("narrow-shot",personal && r.kind==="star");
       img.src=r.photo;
@@ -345,7 +351,7 @@ const Finals = (() => {
     }
     const editor=state.canEdit&&!state.isMediaOnly;
     $("panel-honours").innerHTML='<div class="finals-heading"><h2>'+esc(state.currentSeason)+' 赛季荣誉</h2>'+
-      action("podium","领奖台海报",d.podium.every(Boolean))+'</div><div class="podium-stage">'+[1,0,2].map(i=>{
+      action("podium","领奖台海报",d.podium.every(Boolean))+'</div><div class="podium-stage">'+podiumOrder.map(i=>{
         const t=d.podium[i];
         return '<div class="step-'+i+'">'+(i===0?trophy:"")+'<span>'+medals[i]+'</span><strong>'+
           esc(t||"待定")+'</strong><div class="plinth">'+(t?Cup.crest(t):"")+'</div></div>';
