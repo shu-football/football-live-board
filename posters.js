@@ -171,7 +171,18 @@ const Posters = (() => {
     }
     write(title,90,540,287,980,gold);
     block(478,342,124,5,gold);
-    if(list) {
+    const winner=list?.length===1 && awards.portraits?.[kind];
+    const portrait=winner && await picture(winner.photo).catch(()=>null);
+    if(portrait) {
+      // Keep the full supplied artwork, including the boot caption and the MVP's number.
+      const scale=Math.min(858/portrait.naturalWidth,534/portrait.naturalHeight);
+      const pw=Math.round(portrait.naturalWidth*scale), ph=Math.round(portrait.naturalHeight*scale);
+      const left=Math.round((w-pw)/2),top=Math.round(654-ph/2);
+      block(left-3,top-3,pw+6,ph+6,gold);
+      ctx.drawImage(portrait,left,top,pw,ph);
+      write(winner.player,86,540,1030,985,white);
+      write(winner.team+"  /  "+winner.shirt+" 号"+(winner.goals?"  /  "+winner.goals+" 球":""),42,540,1104,920,gold);
+    } else if(list) {
       const size=list.length===1?108:list.length<4?72:49;
       const step=Math.min(185,Math.floor((h-780)/list.length));
       const middle=(h+50)/2;

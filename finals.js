@@ -220,14 +220,30 @@ const Finals = (() => {
     const saved=complete && state.cardRules.awards;
     // Corrections that change the lead, a tie or the final void stale announcements.
     const valid=saved && JSON.stringify(podium)===JSON.stringify(saved.podium);
-    const boot=valid && Array.isArray(saved.leaders) && saved.leaders.length===candidates.length &&
+    let boot=valid && Array.isArray(saved.leaders) && saved.leaders.length===candidates.length &&
       candidates.every((r,i)=>["player","goals","team"].every(k=>r[k]===saved.leaders[i]?.[k])) && Array.isArray(saved.boot)
       ? candidates.filter((r,i)=>saved.boot.includes(i)) : [];
     const m=saved?.mvp;
-    const star=valid && teams.includes(m?.team) && typeof m?.player==="string" && m.player.trim() && m.player.length<=60 ? [m] : [];
-    return {complete,podium,candidates,boot,star,teams};
+    let star=valid && teams.includes(m?.team) && typeof m?.player==="string" && m.player.trim() && m.player.length<=60 ? [m] : [];
+    const archive=complete && Spectator.personalAwards(podium);
+    const portraits={};
+    if (archive) {
+      const matches=(r,a)=>r.team===a.team && r.player===a.player && (a.goals===undefined || a.goals===r.goals);
+      // An explicit admin choice (including withdrawal) overrides the historic record.
+      // Keep the original leader objects for the editor; don't write photos to cardRules.
+      if (saved===undefined) {
+        if (candidates.length===1 && matches(candidates[0],archive.boot)) boot=candidates;
+        else if (state.mode==="offline" && !board.length) boot=[archive.boot];
+        if (teams.includes(archive.star.team)) star=[archive.star];
+      }
+      for (const [kind,rows] of Object.entries({boot,star})) {
+        if (rows.length===1 && matches(rows[0],archive[kind])) portraits[kind]=archive[kind];
+      }
+    }
+    return {complete,podium,candidates,boot,star,teams,portraits};
   }
   const medals=["冠军","亚军","季军"];
+  const expandIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>';
   let photoIndex=0;
   function teamPhotos(rows) {
     if (!rows.length) return "";
@@ -241,7 +257,7 @@ const Finals = (() => {
           '" aria-haspopup="dialog" aria-label="放大查看'+alt+'">'+
           '<img loading="lazy" decoding="async" src="'+esc(r.photo)+'" alt="'+alt+'" width="1080" height="'+(i===1?607:810)+'">'+
           '<span><b>'+medals[i]+'</b>'+esc(r.college)+
-          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></span></button>';
+          expandIcon+'</span></button>';
       }).join("")+'</div></section>';
   }
   function selectPhoto(i) {
@@ -250,15 +266,19 @@ const Finals = (() => {
     panel.querySelectorAll("[data-medal]").forEach(b=>b.setAttribute("aria-pressed",Number(b.dataset.medal)===i));
     panel.querySelectorAll("[data-shot]").forEach(b=>b.dataset.selected=Number(b.dataset.shot)===i);
   }
-  function enlarge(rows,index) {
-    Cup.open("颁奖合照",'<div class="shot-view"><div class="shot-frame"><img alt="" draggable="false"></div><nav aria-label="查看合照">'+
+  function enlarge(rows,index,personal=false) {
+    Cup.open(personal?"个人荣誉":"颁奖合照",'<div class="shot-view"><div class="shot-frame"><img alt="" draggable="false"></div><nav aria-label="查看照片">'+
       '<button type="button" class="secondary" aria-label="上一张">'+Cup.icon("arrow")+'</button>'+
       '<strong aria-live="polite"></strong><button type="button" class="secondary zoom-toggle">放大</button>'+
       '<button type="button" class="secondary" aria-label="下一张">'+Cup.icon("arrow")+'</button></nav></div>');
     const view=$("cupDialog").querySelector(".shot-view");
+    // Close the whole viewer when a credit is withdrawn, even if it is the next slide.
+    view.dataset.gallery=JSON.stringify(rows.map(r=>r.photo));
+    view.dataset.personal=String(personal);
     const img=view.querySelector("img");
     const frame=img.parentElement;
     const [prev,zoom,next]=view.querySelectorAll("button");
+    if (rows.length===1) prev.hidden=next.hidden=true;
     function setZoom(on,point) {
       const rect=img.getBoundingClientRect();
       const x=point ? (point.clientX-rect.left)/rect.width : .5;
@@ -273,8 +293,9 @@ const Finals = (() => {
     const show=i=>{
       setZoom(false);
       index=(i+rows.length)%rows.length;
-      const r=rows[index], label=medals[index]+" · "+r.college;
-      img.alt=label+"颁奖合照";
+      const r=rows[index], label=personal?r.label:medals[index]+" · "+r.college;
+      img.alt=label+(personal?"":"颁奖合照");
+      frame.classList.toggle("narrow-shot",personal && r.kind==="star");
       img.src=r.photo;
       view.querySelector("strong").textContent=label;
     };
@@ -291,16 +312,38 @@ const Finals = (() => {
     dialog.addEventListener("close",()=>dialog.removeEventListener("keydown",move),{once:true});
     show(index);
   }
+  const awards=[["boot","金靴奖","金靴海报"],["star","最佳球员","最佳球员海报"]];
+  function awardMarkup(d,portraits) {
+    const text=r=>esc(r.player)+" · "+esc(r.team)+(r.goals?" · "+r.goals+" 球":"");
+    return awards.map(([kind,label,copy])=>{
+      const title='<b><svg viewBox="0 0 50 50" aria-hidden="true">'+awardIcons[kind]+'</svg>'+label+'</b>';
+      const download=action(kind,copy,d[kind].length>0);
+      const i=portraits.findIndex(p=>p.kind===kind);
+      if (i<0) return '<div class="award-row">'+title+'<span>'+
+        (d[kind].length?d[kind].map(text).join("<br>"):d.complete?"待赛事组确认":"尚未决出")+
+        '</span>'+download+'</div>';
+      const r=portraits[i],alt=esc(r.label);
+      return '<article class="award-feature"><button type="button" class="award-shot '+kind+
+        '" aria-haspopup="dialog" aria-label="放大查看'+alt+'" data-portrait="'+i+'">'+
+        '<img loading="lazy" decoding="async" src="'+esc(r.photo)+'" alt="'+alt+'">'+expandIcon+'</button>'+
+        '<div>'+title+'<strong>'+esc(r.player)+'</strong><span>'+esc(r.team)+' · '+r.shirt+' 号'+
+        (r.goals?' · '+r.goals+' 球':'')+'</span>'+download+'</div><i aria-hidden="true">'+r.shirt+'</i></article>';
+    }).join("");
+  }
   function honours(list) {
     const d=honoursData(list);
     const photos=d.complete ? Spectator.podiumPhotos(d.podium) : [];
-    if (!photos.length) {
-      photoIndex=0;
-      if ($("cupDialog").open && $("cupDialog").querySelector(".shot-view")) $("cupDialog").close();
+    const portraits=awards.filter(([kind])=>d.portraits[kind]).map(([kind,label])=>{
+      const r=d.portraits[kind];
+      return {...r,kind,label:label+" · "+r.player+" · "+r.team+" "+r.shirt+" 号"};
+    });
+    if (!photos.length) photoIndex=0;
+    const view=$("cupDialog").querySelector(".shot-view");
+    if (view && $("cupDialog").open) {
+      const rows=view.dataset.personal==="true"?portraits:photos;
+      if (view.dataset.gallery!==JSON.stringify(rows.map(r=>r.photo))) $("cupDialog").close();
     }
-    const awards=[["boot","金靴奖","金靴海报"],["star","最佳球员","最佳球员海报"]];
     const editor=state.canEdit&&!state.isMediaOnly;
-    const text=r=>esc(r.player)+" · "+esc(r.team)+(r.goals?" · "+r.goals+" 球":"");
     $("panel-honours").innerHTML='<div class="finals-heading"><h2>'+esc(state.currentSeason)+' 赛季荣誉</h2>'+
       action("podium","领奖台海报",d.podium.every(Boolean))+'</div><div class="podium-stage">'+[1,0,2].map(i=>{
         const t=d.podium[i];
@@ -308,9 +351,7 @@ const Finals = (() => {
           esc(t||"待定")+'</strong><div class="plinth">'+(t?Cup.crest(t):"")+'</div></div>';
       }).join("")+'</div>'+teamPhotos(photos)+'<div class="honour-label"><h3>个人荣誉</h3>'+
       (editor&&d.complete?'<button id="setAwards" class="secondary">确认或修改奖项</button>':"")+'</div>'+
-      awards.map(([kind,label,copy])=>'<div class="award-row"><b><svg viewBox="0 0 50 50" aria-hidden="true">'+awardIcons[kind]+'</svg>'+label+
-        '</b><span>'+(d[kind].length?d[kind].map(text).join("<br>"):d.complete?"待赛事组确认":"尚未决出")+
-        '</span>'+action(kind,copy,d[kind].length>0)+'</div>').join("")+
+      '<div class="award-list">'+awardMarkup(d,portraits)+'</div>'+
       '<div class="honour-label"><h3>历届回顾</h3></div><div class="hall-archive">'+
       (getKnownSeasons().filter(y=>y<state.currentSeason).sort().reverse().map(y=>'<button data-archive="'+esc(y)+'">'+esc(y)+' 赛季'+Cup.icon("arrow")+'</button>').join("")||'<p>暂无更早赛季。</p>')+'</div>';
     const gallery=$("panel-honours").querySelector(".team-photos");
@@ -320,6 +361,9 @@ const Finals = (() => {
       if (b.dataset.medal!==undefined) selectPhoto(Number(b.dataset.medal));
       if (b.dataset.shot!==undefined) enlarge(photos,Number(b.dataset.shot));
     };
+    $("panel-honours").querySelectorAll("[data-portrait]").forEach(b=>{
+      b.onclick=()=>{if (!state.seasonLoading) enlarge(portraits,Number(b.dataset.portrait),true);};
+    });
     if($("setAwards")) $("setAwards").onclick=editAwards;
   }
   function editAwards(){

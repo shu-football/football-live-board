@@ -1,4 +1,4 @@
-// Built-site visitor regression: no real people, cloud requests or writes.
+// Built-site visitor regression: only the public award credits, no roster or cloud writes.
 const assert=require("node:assert/strict");
 const run=require("./local-site");
 run(async (page,$,dialogs)=>{
@@ -15,7 +15,54 @@ run(async (page,$,dialogs)=>{
     ["冠军 · 机电工程与自动化学院颁奖合照","亚军 · 悉尼工商学院颁奖合照","季军 · 文法体联队颁奖合照"]);
   await $(".team-shot img").evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
   assert.equal(await page.evaluate(()=>Spectator.podiumPhotos(["悉商","机自","文法体"]).length),0);
+  assert.equal(await page.evaluate(()=>Spectator.personalAwards(["悉商","机自","文法体"])),null);
+  assert.deepEqual(await $(".award-feature strong").allTextContents(),["艾力西尔","吴昊儒"]);
+  assert.deepEqual(await $(".award-feature span").allTextContents(),["文法体 · 10 号 · 11 球","机自 · 7 号"]);
+  await $(".award-shot img").evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
   await page.setViewportSize({width:375,height:812});
+  await $(".award-shot.star").click();
+  assert.match(await $(".shot-view img").getAttribute("src"),/2026-mvp\.png$/);
+  assert.match(await $(".shot-view strong").innerText(),/吴昊儒 · 机自 7 号/);
+  await page.keyboard.press("ArrowLeft");
+  assert.match(await $(".shot-view img").getAttribute("src"),/2026-boot\.jpg$/);
+  await page.keyboard.press("Escape");
+  const result=await page.evaluate(()=>{
+    const games=MatchCentre.games(), original=state.scorers;
+    const leader={team:"文法体",player:"艾力西尔",goals:11};
+    const check=()=>{
+      const d=Finals.honoursData(games);
+      return [d.boot.length,d.star.length,Object.keys(d.portraits).join(",")];
+    };
+    state.scorers=[leader];
+    const {podium,candidates}=Finals.honoursData(games);
+    const checks=[check()];
+    state.scorers=[leader,{...leader,player:"并列"}];
+    checks.push(check());
+    state.scorers=[leader];
+    state.cardRules.awards={podium,leaders:candidates,boot:[],mvp:null};
+    checks.push(check());
+    state.cardRules.awards={podium,leaders:candidates,boot:[0],mvp:{team:"机自",player:"另选球员"}};
+    checks.push(check());
+    state.scorers=[{...leader,goals:12}];
+    checks.push(check());
+    state.scorers=original;
+    delete state.cardRules.awards;
+    return checks;
+  });
+  assert.deepEqual(result,[[1,1,"boot,star"],[0,1,"star"],[0,0,""],[1,1,"boot"],[0,1,""]]);
+  await $(".award-shot.star").click();
+  await page.evaluate(()=>{
+    const games=MatchCentre.games();
+    const {podium,star}=Finals.honoursData(games);
+    state.cardRules.awards={podium,leaders:[],boot:[],mvp:{team:star[0].team,player:star[0].player}};
+    Finals.honours(games);
+  });
+  await $("#cupDialog").waitFor({state:"hidden"});
+  assert.equal(await $(".award-shot").count(),1);
+  await $(".award-shot.star").click();
+  assert.ok(await $('.shot-view [aria-label="下一张"]').isHidden());
+  await page.keyboard.press("Escape");
+  await page.evaluate(()=>{delete state.cardRules.awards;Finals.honours(MatchCentre.games());});
   await $('[data-medal="1"]').click();
   assert.equal(await $(".team-shot:visible").count(),1);
   await $(".team-shot:visible").click();

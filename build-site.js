@@ -28,8 +28,18 @@ function publish(source, target = source) {
   fs.copyFileSync(source,dest);
 }
 runtime.forEach(file=>publish(file));
-// Publish only the three team portraits, not the rest of the archive.
+// Only these five images and two award credits belong in the website review.
+// Never read the private player archive or a registration sheet here.
 const portraits = ["2026-gold.jpg", "2026-silver.jpg", "2026-bronze.jpg"];
+const awards = {
+  boot:{team:"文法体",player:"艾力西尔",shirt:10,goals:11,file:"2026-boot.jpg"},
+  star:{team:"机自",player:"吴昊儒",shirt:7,file:"2026-mvp.png"}
+};
+function honourPhoto(file) {
+  const photo = "assets/honours/"+file;
+  publish("student/archive/"+file,photo);
+  return "./"+photo;
+}
 function publicReview() {
   const source = require("./student/archive/2026.json");
   const cup = require("./student/archive/core")(source);
@@ -51,11 +61,13 @@ function publicReview() {
   const podium = portraits.map((file,i)=>{
     const row = cup.archive.wall[i];
     if (path.basename(row.photo)!==file) throw Error("领奖照片与名次不符");
-    const photo = "assets/honours/"+file;
-    publish("student/archive/"+file,photo);
-    return {team:row.team,college:row.college,photo:"./"+photo};
+    return {team:row.team,college:row.college,photo:honourPhoto(file)};
   });
-  return {season:source.season,games,podium};
+  const personal = Object.fromEntries(Object.entries(awards).map(([kind,{file,...row}])=>{
+    if (!cup.teams.includes(row.team)) throw Error("个人荣誉的学院不在本届参赛名单中");
+    return [kind,{...row,photo:honourPhoto(file)}];
+  }));
+  return {season:source.season,games,podium,personal};
 }
 let html = fs.readFileSync("index.html", "utf8");
 const placeholder = '<script type="application/json" id="seasonReview"></script>';
@@ -78,4 +90,4 @@ for (const [pkg, file] of Object.entries(scripts)) {
   html = html.slice(0,start) + "./" + dest + html.slice(html.indexOf('"',start));
 }
 fs.writeFileSync(path.join(output, "index.html"), html);
-console.log("Published",runtime.length+portraits.length+4,"files to dist.");
+console.log("Published",runtime.length+portraits.length+Object.keys(awards).length+4,"files to dist.");

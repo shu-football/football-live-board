@@ -39,6 +39,9 @@ const Spectator = (() => {
         !same(places,review.podium.map(row=>row.team))) return [];
     return review.podium;
   }
+  function personalAwards(places) {
+    return podiumPhotos(places).length ? review.personal : null;
+  }
 
   function report(m) {
     if (m.review===undefined || m.events.length) return MatchLog.timeline(m);
@@ -270,6 +273,6 @@ const Spectator = (() => {
     });
     route();
   }
-  return {fallback,reviewed,podiumPhotos,report,reports,reportTag,includes,club,filterRanks,playerButton,
+  return {fallback,reviewed,podiumPhotos,personalAwards,report,reports,reportTag,includes,club,filterRanks,playerButton,
     bind,seasonChange,refreshProfile,syncLink,reset};
 })();

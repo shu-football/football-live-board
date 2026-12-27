@@ -162,6 +162,10 @@ button.team-shot {display:flex;flex-direction:column;align-items:stretch;backgro
 .shot-view button:first-child svg {transform:rotate(180deg)}
 .shot-view .zoom-toggle {width:56px;padding-inline:6px}
 .shot-view strong {margin-inline:auto}
+.shot-view button[hidden] {display:none}
+.shot-frame.narrow-shot:not(.zoomed) img {width:min(260px,36dvh);height:auto;object-fit:contain}
+.shot-frame.narrow-shot.zoomed img {width:max(360px,55dvh)}
+#cupDialog:has(.narrow-shot) {width:min(500px,96vw)}
 @media(min-width:761px) and (max-width:920px) {
  .team-shot span {gap:5px;padding-inline:6px;font-size:13px}
 }
@@ -180,6 +184,28 @@ button.team-shot {display:flex;flex-direction:column;align-items:stretch;backgro
 }
 .honour-label {display:flex; justify-content:space-between; align-items:center; margin:25px 0 14px}
 .honour-label h3 {border-left:7px solid #003497; padding-left:12px; color:#031842; font-size:clamp(22px,2vw,34px); margin:0; line-height:1.1}
+.award-list:has(.award-feature) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(8px,1vw,18px)}
+.award-list:has(.award-feature) .award-row,.award-feature:only-of-type {grid-column:1/-1;margin:0}
+.award-feature {display:flex;align-items:center;background:white;color:var(--ink);min-width:0;container-type:inline-size}
+.award-feature>i {display:none;color:#e8f0fb;pointer-events:none;user-select:none;margin-left:auto;margin-right:7%;font:italic 900 min(25cqw,210px)/1 var(--num);letter-spacing:-.08em}
+@container (min-width:460px) {
+ .award-feature>i {display:block}
+}
+.award-feature>div {display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:12px clamp(16px,2vw,36px)}
+.award-feature b {display:flex;align-items:center;gap:.4em;font-size:clamp(16px,1.35vw,22px);color:#885900}
+.award-feature b svg {width:1.65em;height:1.65em;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.award-feature strong {font-size:clamp(26px,2.65vw,46px);line-height:1.3;margin:5px 0}
+.award-feature span {color:#405679;font-weight:700;font-size:clamp(14px,1.2vw,20px)}
+.award-feature .finals-export {margin-top:clamp(14px,1.3vw,24px)}
+button.award-shot {position:relative;flex:none;width:clamp(94px,8.8vw,144px);aspect-ratio:144/312;border:0;padding:0;border-radius:0;overflow:hidden;cursor:zoom-in;background:#031431}
+.award-shot img {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
+.award-shot.boot img {object-position:42% center;transform:scale(1.06)}
+.award-shot svg {position:absolute;right:0;bottom:0;width:27px;height:27px;padding:5px;background:#031431b3;stroke:white;stroke-width:2;fill:none}
+.award-shot:hover svg,.award-shot:focus-visible svg {background:#033693}
+@media(max-width:760px) {
+ .award-list:has(.award-feature) {grid-template-columns:1fr}
+ .award-feature>div {padding-inline:clamp(12px,5vw,24px)}
+}
 .award-row,.hall-archive button {display:grid; align-items:center; color:#071d42; background:white; padding:14px 24px; border:0; border-radius:0; margin:0 0 3px; text-align:left; font-weight:800; font-size:clamp(18px,1.6vw,26px)}
 .award-row {grid-template-columns:24% 1fr auto; gap:16px}
 .award-row>b {display:flex; align-items:center; gap:.7em}
