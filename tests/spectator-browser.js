@@ -10,6 +10,24 @@ run(async (page,$,dialogs)=>{
   await $("#teamCentre").waitFor();
   assert.ok(await page.evaluate(()=>state.mode==="offline" && !state.canEdit && !state.players.length));
   assert.equal(await $("#headline").textContent(),"机自夺冠");
+  await $('[data-tab="honours"]').click();
+  assert.deepEqual(await $(".team-shot img").evaluateAll(images=>images.map(img=>img.alt)),
+    ["冠军 · 机电工程与自动化学院颁奖合照","亚军 · 悉尼工商学院颁奖合照","季军 · 文法体联队颁奖合照"]);
+  await $(".team-shot img").evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
+  assert.equal(await page.evaluate(()=>Spectator.podiumPhotos(["悉商","机自","文法体"]).length),0);
+  await page.setViewportSize({width:375,height:812});
+  await $('[data-medal="1"]').click();
+  assert.equal(await $(".team-shot:visible").count(),1);
+  await $(".team-shot:visible").click();
+  assert.match(await $(".shot-view img").getAttribute("src"),/2026-silver\.jpg$/);
+  await $(".zoom-toggle").click();
+  assert.ok(await $(".shot-frame").evaluate(el=>el.scrollWidth>el.clientWidth));
+  await page.keyboard.press("ArrowRight");
+  assert.match(await $(".shot-view img").getAttribute("src"),/2026-bronze\.jpg$/);
+  assert.equal(await $(".shot-frame.zoomed").count(),0);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({width:1280,height:720});
+  await $('[data-tab="fixtures"]').click();
   assert.equal(await $("#fixtures .fixture").count(),9);
   assert.match(await $(".club-next").textContent(),/点球 4 : 2.*6月14日/);
   assert.equal(await $(".club-stats").textContent(),"7胜2平0负24进球0失球");
@@ -64,6 +82,7 @@ run(async (page,$,dialogs)=>{
   assert.ok(await $("#teamCentre").isHidden());
   assert.equal(await $("#fixtures .fixture").count(),0);
   assert.ok(await $("#reportFilter").isHidden());
+  assert.equal(await $(".team-photos").count(),0);
 
   // Same name, separate teams. Use event-derived stats, not a roster.
   await page.evaluate(()=>{

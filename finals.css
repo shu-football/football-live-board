@@ -141,6 +141,43 @@ button.finals-export:disabled {opacity:.6}
 .plinth .crest {font-size:clamp(18px,1.9vw,38px)}
 .step-0 .plinth {height:clamp(80px,7.8vw,152px); box-shadow:0 0 24px #000833; position:relative}
 .step-0 .crest {font-size:clamp(22px,2.4vw,46px)}
+.team-photos small {color:var(--mute);font-size:13px}
+.photo-strip {display:grid;grid-template-columns:3fr 4fr 3fr;gap:clamp(8px,1vw,18px)}
+button.team-shot {display:flex;flex-direction:column;align-items:stretch;background:white;color:var(--ink);border:0;border-radius:0;padding:0;cursor:zoom-in}
+.team-shot img {width:100%;height:auto;display:block}
+.team-shot span {flex:1;display:flex;align-items:center;gap:.6em;padding:.75em 4%;font-size:clamp(14px,1.22vw,20px)}
+.team-shot b {color:#8b5900;white-space:nowrap}
+.team-shot[data-shot="1"] b {color:#475e80}
+.team-shot[data-shot="2"] b {color:#954320}
+.team-shot svg {margin-left:auto;width:1.25em;height:1.25em;stroke:currentColor;stroke-width:2;stroke-linecap:round;fill:none}
+.team-shot:hover:not(:disabled) b {color:white}
+.medal-picker {display:none}
+#cupDialog:has(.shot-view) {width:min(1112px,96vw);padding:12px;border:0}
+#cupDialog:has(.shot-view)::backdrop {background:rgb(2 13 36 / .84)}
+.shot-frame {max-height:calc(90dvh - 135px);overflow:auto;overscroll-behavior:contain;background:#031431}
+.shot-frame img {display:block;margin:auto;max-width:100%;max-height:calc(90dvh - 135px);cursor:zoom-in}
+.shot-frame.zoomed img {width:max(1080px,175%);max-width:none;max-height:none;cursor:zoom-out}
+.shot-view nav {display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:10px;text-align:center}
+.shot-view button {display:grid;place-items:center;width:44px;height:44px;flex:none}
+.shot-view button:first-child svg {transform:rotate(180deg)}
+.shot-view .zoom-toggle {width:56px;padding-inline:6px}
+.shot-view strong {margin-inline:auto}
+@media(min-width:761px) and (max-width:920px) {
+ .team-shot span {gap:5px;padding-inline:6px;font-size:13px}
+}
+@media(max-width:760px) {
+ .medal-picker {display:flex;gap:1px;background:var(--line)}
+ .medal-picker button {flex:1;background:white;color:var(--ink);border:0;border-radius:0;padding:10px 0;font-size:clamp(13px,3.5vw,16px)}
+ .medal-picker button[aria-pressed=true] {background:#033693;color:white;box-shadow:inset 0 -3px #ffda56}
+ .photo-strip {display:block}
+ .team-shot[data-selected=false] {display:none}
+ .team-shot span {font-size:15px}
+ .team-shot b {display:none}
+ .shot-view strong {font-size:14px}
+ #cupDialog:has(.shot-view) {padding:0;width:100vw;max-width:100vw}
+ #cupDialog:has(.shot-view) header,.shot-view nav {padding:8px 10px}
+ .shot-view nav {gap:4px}
+}
 .honour-label {display:flex; justify-content:space-between; align-items:center; margin:25px 0 14px}
 .honour-label h3 {border-left:7px solid #003497; padding-left:12px; color:#031842; font-size:clamp(22px,2vw,34px); margin:0; line-height:1.1}
 .award-row,.hall-archive button {display:grid; align-items:center; color:#071d42; background:white; padding:14px 24px; border:0; border-radius:0; margin:0 0 3px; text-align:left; font-weight:800; font-size:clamp(18px,1.6vw,26px)}

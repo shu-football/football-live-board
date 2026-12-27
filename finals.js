@@ -227,23 +227,99 @@ const Finals = (() => {
     const star=valid && teams.includes(m?.team) && typeof m?.player==="string" && m.player.trim() && m.player.length<=60 ? [m] : [];
     return {complete,podium,candidates,boot,star,teams};
   }
+  const medals=["冠军","亚军","季军"];
+  let photoIndex=0;
+  function teamPhotos(rows) {
+    if (!rows.length) return "";
+    return '<section class="team-photos" aria-label="颁奖合照">'+
+      '<div class="honour-label"><h3>颁奖合照</h3><small>来源：上大足球</small></div>'+
+      '<div class="medal-picker" role="group" aria-label="选择合照">'+rows.map((r,i)=>
+        '<button type="button" data-medal="'+i+'" aria-pressed="'+(photoIndex===i)+'">'+medals[i]+' · '+esc(r.team)+'</button>'
+      ).join("")+'</div><div class="photo-strip">'+rows.map((r,i)=>{
+        const alt=medals[i]+' · '+esc(r.college)+'颁奖合照';
+        return '<button type="button" class="team-shot" data-shot="'+i+'" data-selected="'+(photoIndex===i)+
+          '" aria-haspopup="dialog" aria-label="放大查看'+alt+'">'+
+          '<img loading="lazy" decoding="async" src="'+esc(r.photo)+'" alt="'+alt+'" width="1080" height="'+(i===1?607:810)+'">'+
+          '<span><b>'+medals[i]+'</b>'+esc(r.college)+
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></span></button>';
+      }).join("")+'</div></section>';
+  }
+  function selectPhoto(i) {
+    photoIndex=i;
+    const panel=$("panel-honours");
+    panel.querySelectorAll("[data-medal]").forEach(b=>b.setAttribute("aria-pressed",Number(b.dataset.medal)===i));
+    panel.querySelectorAll("[data-shot]").forEach(b=>b.dataset.selected=Number(b.dataset.shot)===i);
+  }
+  function enlarge(rows,index) {
+    Cup.open("颁奖合照",'<div class="shot-view"><div class="shot-frame"><img alt="" draggable="false"></div><nav aria-label="查看合照">'+
+      '<button type="button" class="secondary" aria-label="上一张">'+Cup.icon("arrow")+'</button>'+
+      '<strong aria-live="polite"></strong><button type="button" class="secondary zoom-toggle">放大</button>'+
+      '<button type="button" class="secondary" aria-label="下一张">'+Cup.icon("arrow")+'</button></nav></div>');
+    const view=$("cupDialog").querySelector(".shot-view");
+    const img=view.querySelector("img");
+    const frame=img.parentElement;
+    const [prev,zoom,next]=view.querySelectorAll("button");
+    function setZoom(on,point) {
+      const rect=img.getBoundingClientRect();
+      const x=point ? (point.clientX-rect.left)/rect.width : .5;
+      const y=point ? (point.clientY-rect.top)/rect.height : .5;
+      frame.classList.toggle("zoomed",on);
+      zoom.textContent=on?"还原":"放大";
+      frame.scrollLeft=on ? x*img.width-frame.clientWidth/2 : 0;
+      frame.scrollTop=on ? y*img.height-frame.clientHeight/2 : 0;
+    }
+    img.onclick=e=>setZoom(!frame.classList.contains("zoomed"),e);
+    zoom.onclick=()=>setZoom(!frame.classList.contains("zoomed"));
+    const show=i=>{
+      setZoom(false);
+      index=(i+rows.length)%rows.length;
+      const r=rows[index], label=medals[index]+" · "+r.college;
+      img.alt=label+"颁奖合照";
+      img.src=r.photo;
+      view.querySelector("strong").textContent=label;
+    };
+    prev.onclick=()=>show(index-1);
+    next.onclick=()=>show(index+1);
+    const dialog=$("cupDialog");
+    const move=e=>{
+      if(e.key==="ArrowLeft"||e.key==="ArrowRight") {
+        e.preventDefault();
+        show(index+(e.key==="ArrowLeft"?-1:1));
+      }
+    };
+    dialog.addEventListener("keydown",move);
+    dialog.addEventListener("close",()=>dialog.removeEventListener("keydown",move),{once:true});
+    show(index);
+  }
   function honours(list) {
     const d=honoursData(list);
+    const photos=d.complete ? Spectator.podiumPhotos(d.podium) : [];
+    if (!photos.length) {
+      photoIndex=0;
+      if ($("cupDialog").open && $("cupDialog").querySelector(".shot-view")) $("cupDialog").close();
+    }
     const awards=[["boot","金靴奖","金靴海报"],["star","最佳球员","最佳球员海报"]];
     const editor=state.canEdit&&!state.isMediaOnly;
     const text=r=>esc(r.player)+" · "+esc(r.team)+(r.goals?" · "+r.goals+" 球":"");
     $("panel-honours").innerHTML='<div class="finals-heading"><h2>'+esc(state.currentSeason)+' 赛季荣誉</h2>'+
       action("podium","领奖台海报",d.podium.every(Boolean))+'</div><div class="podium-stage">'+[1,0,2].map(i=>{
         const t=d.podium[i];
-        return '<div class="step-'+i+'">'+(i===0?trophy:"")+'<span>'+["冠军","亚军","季军"][i]+'</span><strong>'+
+        return '<div class="step-'+i+'">'+(i===0?trophy:"")+'<span>'+medals[i]+'</span><strong>'+
           esc(t||"待定")+'</strong><div class="plinth">'+(t?Cup.crest(t):"")+'</div></div>';
-      }).join("")+'</div><div class="honour-label"><h3>个人荣誉</h3>'+
+      }).join("")+'</div>'+teamPhotos(photos)+'<div class="honour-label"><h3>个人荣誉</h3>'+
       (editor&&d.complete?'<button id="setAwards" class="secondary">确认或修改奖项</button>':"")+'</div>'+
       awards.map(([kind,label,copy])=>'<div class="award-row"><b><svg viewBox="0 0 50 50" aria-hidden="true">'+awardIcons[kind]+'</svg>'+label+
         '</b><span>'+(d[kind].length?d[kind].map(text).join("<br>"):d.complete?"待赛事组确认":"尚未决出")+
         '</span>'+action(kind,copy,d[kind].length>0)+'</div>').join("")+
       '<div class="honour-label"><h3>历届回顾</h3></div><div class="hall-archive">'+
       (getKnownSeasons().filter(y=>y<state.currentSeason).sort().reverse().map(y=>'<button data-archive="'+esc(y)+'">'+esc(y)+' 赛季'+Cup.icon("arrow")+'</button>').join("")||'<p>暂无更早赛季。</p>')+'</div>';
+    const gallery=$("panel-honours").querySelector(".team-photos");
+    if (gallery) gallery.onclick=e=>{
+      const b=e.target.closest("button");
+      if (!b || state.seasonLoading) return;
+      if (b.dataset.medal!==undefined) selectPhoto(Number(b.dataset.medal));
+      if (b.dataset.shot!==undefined) enlarge(photos,Number(b.dataset.shot));
+    };
     if($("setAwards")) $("setAwards").onclick=editAwards;
   }
   function editAwards(){

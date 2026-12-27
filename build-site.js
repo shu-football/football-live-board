@@ -28,7 +28,8 @@ function publish(source, target = source) {
   fs.copyFileSync(source,dest);
 }
 runtime.forEach(file=>publish(file));
-// Offline results and team-level reports only. No roster, photo or player records.
+// Publish only the three team portraits, not the rest of the archive.
+const portraits = ["2026-gold.jpg", "2026-silver.jpg", "2026-bronze.jpg"];
 function publicReview() {
   const source = require("./student/archive/2026.json");
   const cup = require("./student/archive/core")(source);
@@ -47,7 +48,14 @@ function publicReview() {
     }
     return row;
   });
-  return {season:source.season,games};
+  const podium = portraits.map((file,i)=>{
+    const row = cup.archive.wall[i];
+    if (path.basename(row.photo)!==file) throw Error("领奖照片与名次不符");
+    const photo = "assets/honours/"+file;
+    publish("student/archive/"+file,photo);
+    return {team:row.team,college:row.college,photo:"./"+photo};
+  });
+  return {season:source.season,games,podium};
 }
 let html = fs.readFileSync("index.html", "utf8");
 const placeholder = '<script type="application/json" id="seasonReview"></script>';
@@ -70,4 +78,4 @@ for (const [pkg, file] of Object.entries(scripts)) {
   html = html.slice(0,start) + "./" + dest + html.slice(html.indexOf('"',start));
 }
 fs.writeFileSync(path.join(output, "index.html"), html);
-console.log("Published",runtime.length+4,"files to dist.");
+console.log("Published",runtime.length+portraits.length+4,"files to dist.");

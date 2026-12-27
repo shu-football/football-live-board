@@ -34,6 +34,12 @@ const Spectator = (() => {
     return {...m,date:g.date,review:g.report || null};
   }
 
+  function podiumPhotos(places) {
+    if (!review?.podium || state.currentSeason!==review.season || state.mode==="local" ||
+        !same(places,review.podium.map(row=>row.team))) return [];
+    return review.podium;
+  }
+
   function report(m) {
     if (m.review===undefined || m.events.length) return MatchLog.timeline(m);
     if (!m.review) return '<p class="report-missing">未收录本场赛后公告，保留正式赛果。</p>';
@@ -264,6 +270,6 @@ const Spectator = (() => {
     });
     route();
   }
-  return {fallback,reviewed,report,reports,reportTag,includes,club,filterRanks,playerButton,
+  return {fallback,reviewed,podiumPhotos,report,reports,reportTag,includes,club,filterRanks,playerButton,
     bind,seasonChange,refreshProfile,syncLink,reset};
 })();
