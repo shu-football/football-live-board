@@ -52,7 +52,7 @@ const Finals = (() => {
     page=index;
     $("roundNav").querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===page)));
   }
-  function highlight() {
+  function highlight(replay=false) {
     if(selected&&!keys.some(key=>slots[key].rows.some(r=>r.team===selected))) selected="";
     $("cupRoad").classList.toggle("tracking",!!selected);
     $("cupRoad").querySelectorAll("[data-road]").forEach(b=>{
@@ -68,8 +68,29 @@ const Finals = (() => {
       else if(last.key.startsWith("Q")&&last.winner!==selected) medal="止步八强";
     }
     const tips=slots.QF1.ready?"点击球队查看晋级路线，点击场次查看详情":"小组排名确认后，八强对阵将自动更新";
-    $("routeLabel").textContent=selected?selected+"　"+route.map(k=>slots[k].name).concat(medal||[]).join(" → "):tips;
+    $("routeLabel").textContent=selected ? selected+" · 晋级路线" : tips;
+    const progress=route.map(k=>slots[k].name).concat(medal||[]);
+    const strip=$("routeSteps");
+    strip.hidden=!selected;
+    strip.innerHTML=progress.map((name,i)=>'<span style="--leg:'+i+'">'+esc(name)+'</span>').join("");
+    $("replayRoad").hidden=!keys.some(k=>slots[k].played);
     connect();
+    animateRoad(replay);
+  }
+  let lastPath="";
+  function animateRoad(force) {
+    const road=$("cupRoad");
+    const path=JSON.stringify([year,selected,keys.map(k=>slots[k].winner || "")]);
+    if(!force && path===lastPath) return;
+    lastPath=path;
+    road.classList.remove("road-playing");
+    void road.offsetWidth;
+    road.classList.add("road-playing");
+    for(const key of keys) for(const r of slots[key].rows) {
+      const node=$(key.toLowerCase()+"-"+r.side);
+      node.classList.toggle("moving-team",!!r.team && (selected ? selected===r.team : r.winner || !!r.from));
+      node.style.setProperty("--leg",key.startsWith("Q")?0:key.startsWith("S")?1:2);
+    }
   }
   function bracket() {
     const road=$("cupRoad");
@@ -99,10 +120,16 @@ const Finals = (() => {
       const end=(forward?target.left:target.right)-base.left, bottom=mid(target);
       const lit=selected&&r.team===selected;
       const halfway=x+(end-x)*(key==="Third"?.36:.55);
-      paths.push({lit,html:'<path class="'+(lit?"route-line":"")+'" d="M '+x+' '+y+' H '+halfway+' V '+bottom+' H '+end+'"/>'});
+      const advancing=r.team && (!selected || lit);
+      const style=(lit?"route-line ":"")+(advancing?"advance-line":"");
+      paths.push({lit,html:'<path class="'+style+'" pathLength="1" style="--leg:'+(key.startsWith("S")?0:1)+'" d="M '+x+' '+y+' H '+halfway+' V '+bottom+' H '+end+'"/>'});
     }
     svg.setAttribute("viewBox","0 0 "+base.width+" "+base.height);
-    svg.innerHTML=paths.sort((a,b)=>Number(a.lit)-Number(b.lit)).map(p=>p.html).join("");
+    const markup=paths.sort((a,b)=>Number(a.lit)-Number(b.lit)).map(p=>p.html).join("");
+    if(svg.savedPaths!==markup) {
+      svg.innerHTML=markup;
+      svg.savedPaths=markup;
+    }
   }
   function bind(){
     const road=$("cupRoad");
@@ -127,6 +154,7 @@ const Finals = (() => {
       highlight();
     };
     $("clearRoute").onclick=()=>{selected="";highlight();};
+    $("replayRoad").onclick=()=>highlight(true);
   }
   document.addEventListener("DOMContentLoaded",bind,{once:true});
   let tick;

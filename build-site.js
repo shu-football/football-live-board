@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const output = "dist";
 const runtime = [
+  "spectator.js", "spectator.css",
+  "recovery.js", "matchday.js", "matchday.css",
   "staff-invites.js", "staff-invites.css",
   "finals.css", "finals.js",
   "season-stats.js", "match-log.js", "score-feed.js", "assets/finals.webp",
@@ -26,7 +28,32 @@ function publish(source, target = source) {
   fs.copyFileSync(source,dest);
 }
 runtime.forEach(file=>publish(file));
+// Offline results and team-level reports only. No roster, photo or player records.
+function publicReview() {
+  const source = require("./student/archive/2026.json");
+  const cup = require("./student/archive/core")(source);
+  require("./student/archive/public").attachReports(cup);
+  const games = cup.games.map(g=>{
+    const id = g.id.replace(/^2026-/,"");
+    const row = {id,home:g.home,away:g.away,date:g.date,score:g.score,penalty:g.penalty || null};
+    if (g.bulletin) {
+      const counts = [0,1].map(i=>{
+        const team = i ? g.away : g.home;
+        const items = g.bulletin.entries.filter(e=>e.team===team);
+        return ["goal","own","yellow","red"].map(type=>
+          items.reduce((n,e)=>n+(e.type===type?e.count:0),0));
+      });
+      row.report = {counts,forfeit:g.bulletin.forfeit};
+    }
+    return row;
+  });
+  return {season:source.season,games};
+}
 let html = fs.readFileSync("index.html", "utf8");
+const placeholder = '<script type="application/json" id="seasonReview"></script>';
+if (!html.includes(placeholder)) throw Error("Missing season review marker");
+const review = JSON.stringify(publicReview()).replace(/</g,"\\u003c");
+html = html.replace(placeholder,()=>placeholder.replace("</script>",()=>review+"</script>"));
 // UI availability only. Supabase still verifies accounts and enforces permissions.
 // Never put mail credentials in the build environment or browser bundle.
 if (process.env.SUFA_INVITE_SIGNUP === "verified") {

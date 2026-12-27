@@ -1,0 +1,73 @@
+/* Shared styling for account recovery, the season rail and fixture notices. */
+#recoveryDialog {
+  width:min(430px,94vw); max-height:90dvh; color:var(--ink); padding:22px;
+  border:1px solid var(--line); border-radius:14px; box-shadow:0 20px 90px #0319393b;
+}
+#recoveryDialog::backdrop { background:rgb(0 18 47 / .5) }
+#recoveryDialog header,.slot-change>div,#seasonRoad header { display:flex;align-items:center;gap:10px }
+#recoveryDialog h2,#seasonRoad header b,.slot-change>div b { margin:0 auto 0 0 }
+#recoveryDialog p { font-size:14px;line-height:1.65;overflow-wrap:anywhere }
+#recoveryDialog form:not([hidden]),#recoveryDialog label { display:grid;gap:10px;font-size:14px }
+#recoveryDialog input { width:100%;min-width:0;font-size:16px }
+#recoveryDialog form button { margin-top:6px }
+#recoveryStatus { color:var(--blue) }
+#recoveryStatus:empty { display:none }
+#recoveryDialog [hidden] { display:none }
+#seasonRoad { background:#fff;border:1px solid var(--line);padding:14px 20px 16px;border-radius:12px;margin:12px 0 }
+#seasonRoad header { font-size:15px }
+#seasonRoad header span { font-size:13px;color:var(--mute) }
+#seasonRoad header strong { font:800 23px/1 var(--num);color:var(--blue) }
+.season-legs { display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-top:11px }
+.season-leg { font-size:13px;color:var(--mute) }
+.season-leg small { padding-left:7px;font:600 13px var(--num);font-variant-numeric:tabular-nums }
+.season-leg i { display:block;height:6px;background:#e3e9f4;border-radius:6px;margin-bottom:6px;overflow:hidden }
+.season-leg i i { background:var(--blue);transform:scaleX(var(--advance));transform-origin:left;animation:season-run .8s cubic-bezier(.19,.9,.35,1) }
+.season-leg.completed i i { background:var(--ink) }
+.season-leg.current { color:var(--blue);font-weight:800 }
+.season-leg.current span::before { content:"";display:inline-block;background:#ffd12b;width:7px;height:7px;border-radius:50%;margin:0 5px 2px 0 }
+@keyframes season-run { from { transform:scaleX(0) } }
+#changeNotice button {
+  width:100%;display:flex;align-items:center;gap:10px;padding:12px 16px;margin:12px 0;
+  background:#fff6d6;color:#503500;text-align:left;line-height:1.4;overflow-wrap:anywhere;
+}
+#changeNotice button span+span { margin-left:auto;font-size:13px;font-weight:500 }
+#changeNotice svg { width:18px;height:18px;flex-shrink:0 }
+.change-flag { display:inline-block;padding:1px 4px;margin:3px 4px 0 0;font-size:11px;line-height:1.6;border-radius:4px;background:#ffedaf;color:#684300;white-space:nowrap }
+.slot-change { background:#fff8e0;padding:14px;color:#513500;border-radius:10px;font-size:14px;overflow-wrap:anywhere }
+.slot-change button.secondary { background:white;color:var(--blue);font-size:13px;padding:8px }
+#cupDialog .slot-change p { font-size:14px;margin:9px 0;line-height:1.6 }
+.slot-change summary { cursor:pointer;padding:5px 0 }
+.slot-change ol { margin:0;padding-left:18px }
+.slot-change li { margin-top:8px;line-height:1.6 }
+.slot-change time { display:block;color:#715827;font-size:12px }
+#dialogStatus textarea { width:100%;font-size:14px }
+
+#replayRoad { margin-left:auto;padding:7px 12px;color:#0736ce;background:#eaf0ff }
+#routeSteps:not([hidden]) { display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0 12px }
+#routeSteps span { background:#e6edfd;color:#10327b;padding:6px 9px;border-radius:5px;font-weight:700;font-size:13px }
+#routeSteps span:last-child { background:#ffe361;color:#182644 }
+#routeSteps span+span::before { content:"→ "; }
+#knockoutSvg .advance-line:not(.route-line) { stroke:#3461cf;stroke-width:3.5px }
+@media (prefers-reduced-motion:no-preference) {
+  .road-playing #knockoutSvg .advance-line { stroke-dasharray:1 1;animation:pass-line .54s ease-in-out calc(.18s + var(--leg)*.65s) both }
+  .road-playing .moving-team,#routeSteps span { animation:pass-team .52s ease-out calc(var(--leg)*.65s) backwards }
+  .road-playing .road-medal { animation:win-medal .65s ease-out 1.7s backwards }
+}
+@keyframes pass-line { from { stroke-dashoffset:1 } to { stroke-dashoffset:0 } }
+@keyframes pass-team { 0% { box-shadow:inset 0 0 0 0 #ffcf14 } 38% { box-shadow:inset 0 0 0 4px #ffcf14;background-color:#fff5bb } 100% { box-shadow:inset 0 0 0 0 transparent } }
+@keyframes win-medal { from { opacity:.1;transform:translateY(5px) } to { opacity:1;transform:translateY(0) } }
+@media (prefers-reduced-motion:reduce) {
+  .season-leg i i { animation:none }
+  #replayRoad { display:none }
+}
+@media(max-width:650px) {
+  #seasonRoad { padding:12px;margin:8px 0 }
+  .season-legs { gap:5px }
+  .season-leg { font-size:12px }
+  .season-leg small { display:block;padding:3px 0 0;font-size:12px }
+  #changeNotice button { display:grid;grid-template-columns:auto 1fr 18px;gap:5px 10px;padding:10px 12px }
+  #changeNotice button span+span { grid-row:2;grid-column:1 / 3;margin:0 }
+  #changeNotice svg { grid-row:1 / 3;grid-column:3 }
+  #routeSteps span { font-size:12px;padding:5px 6px }
+  #recoveryDialog { padding:16px }
+}

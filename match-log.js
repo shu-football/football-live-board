@@ -27,7 +27,7 @@ const MatchLog=(()=>{
     const slots=state.cardRules.fixtures ||= {};
     const old=slots[m.id];
     slots[m.id]={...old,...patch};
-    if(!await persistChanges("保存比赛详情失败")){
+    if(!await persistChanges("保存比赛详情失败",m.id)){
       if(old) slots[m.id]=old; else delete slots[m.id];
       el("cupDialog").close();
       return;

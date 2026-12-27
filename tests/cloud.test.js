@@ -130,7 +130,9 @@ test("revision check precedes all table writes, including deliberate deletions",
   assert.deepEqual(conflict.writes.map(([op]) => op), ["update"]);
   const server = fakeServer(base);
   await CloudSync.saveSeasonSnapshot(server, next, base);
-  assert.deepEqual(server.writes.map(([op, table]) => [op, table]), [["update", "season_config"], ["upsert", "matches"], ["delete", "cards"]]);
+  assert.deepEqual(server.writes.map(([op, table]) => [op, table]), [["update", "season_config"], ["upsert", "matches"], ["delete", "cards"], ["update","season_config"]]);
+  assert.ok(server.writes[0][2].card_rules._pendingUntil);
+  assert.equal(server.writes.at(-1)[2].card_rules._pendingUntil, undefined);
 });
 
 // Evaluate just the page handlers under test; no browser, network or real client.

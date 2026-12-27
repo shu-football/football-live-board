@@ -9,6 +9,8 @@ const root = path.resolve(__dirname, "..");
 const output = process.argv[3];
 const files = new Set(["index.html", "styles.css", "app.js", "dom-utils.js", "schedule-utils.js",
   "staff-invites.js", "staff-invites.css",
+  "matchday.css", "matchday.js", "recovery.js",
+  "spectator.css", "spectator.js",
   "cup.js", "cup.css", "assets/trophy.webp", "assets/kick.webp",
   "season-stats.js", "match-log.js", "score-feed.js", "assets/finals.webp",
   "finals.css", "finals.js",

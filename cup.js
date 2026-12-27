@@ -34,6 +34,8 @@ const Cup = (() => {
   function open(title, html) {
     const box=dialog();
     delete box.dataset.gameId;
+    delete box.dataset.profile;
+    delete box.dataset.profileContent;
     box.innerHTML='<header><h2 id="dialogTitle">'+esc(title)+'</h2><button type="button" data-close aria-label="关闭">'+icon("close")+'</button></header>'+html+
       '<div id="dialogStatus" role="status"></div>';
     if (!box.open) box.showModal();
@@ -60,11 +62,12 @@ const Cup = (() => {
     open(m.label,'<p class="kickoff">'+position+'</p><section class="versus">'+side(m.home)+
       '<div><b>'+result+'</b><small>'+(m.played?"完场":m.live?.phase||"待赛")+'</small>'+
       (m.played && ScheduleUtils.validScore(m.penalty) ? '<strong>点球 '+m.penalty.join(" : ")+'</strong>' : "")+'</div>'+side(m.away)+'</section>'+
-      MatchLog.timeline(m)+'<div class="dialog-actions"><button class="secondary" data-share="'+esc(m.id)+'">'+icon("link")+'分享链接</button>'+
+      Matchday.details(m)+Spectator.report(m)+'<div class="dialog-actions"><button class="secondary" data-share="'+esc(m.id)+'">'+icon("link")+'分享链接</button>'+
       '<button data-poster="'+esc(m.id)+'">'+icon("download")+'导出海报</button></div>');
     dialog().dataset.gameId=m.id;
     dialog().dataset.season=state.currentSeason;
     dialog().dataset.content=JSON.stringify(m);
+    Matchday.bindCopy(m);
   }
   function gameLink(id) {
     const url=new URL(location.pathname,location.origin==="null"?location.href:location.origin);
@@ -73,7 +76,7 @@ const Cup = (() => {
     return url.href;
   }
   async function share(m) {
-    if (location.protocol==="file:") return message("请在网站中打开比赛后分享。");
+    if (location.protocol==="file:" || state.mode==="local") return message("演练页面不生成分享链接。");
     const link=gameLink(m.id);
     try {
       await navigator.clipboard.writeText(link);
@@ -111,12 +114,7 @@ const Cup = (() => {
     $("preseason").innerHTML=empty?'<h2>参赛指南</h2><p>分组和首轮赛程将在抽签确认后公布。</p><ol><li>分组抽签</li><li>小组单循环</li><li>交叉八强</li><li>半决赛</li><li>决赛及季军赛</li></ol>':"";
     if(winner) $("featured").hidden=true;
   }
-  function renderPersonal(list) {
-    const t=favorite();
-    const box=$("personal");
-    $("myTeam").classList.toggle("followed",!!t);
-    box.hidden=!t;
-    if(!t) { box.replaceChildren(); return; }
+  function teamInfo(t,list) {
     const group=state.groupATeams.includes(t)?"A":"B";
     const rows=teamStats(group), i=rows.findIndex(row=>row.team===t), row=rows[i];
     const my=list.filter(m=>m.home===t || m.away===t);
@@ -133,6 +131,15 @@ const Cup = (() => {
     else if (semi) progress="晋级四强";
     else if (quarter) progress=quarter.played&&!won(quarter)?"止步八强":"晋级八强";
     else if (isGroupComplete(group)) progress=row.pendingTie?"同分待确认":i<4?"小组出线":"止步小组赛";
+    return {group,lead,progress,my,next};
+  }
+  function renderPersonal(list) {
+    const t=favorite();
+    const box=$("personal");
+    $("myTeam").classList.toggle("followed",!!t);
+    box.hidden=!t;
+    if(!t) { box.replaceChildren(); return; }
+    const {lead,progress,next}=teamInfo(t,list);
     const {scorers,cards}=SeasonStats.totals(state,list);
     const goals=scorers.filter(s=>s.team===t&&s.goals>0);
     const leaders=goals.filter(s=>s.goals===goals[0].goals);
@@ -198,18 +205,32 @@ const Cup = (() => {
       if (d.record) return MatchLog.open(d.record);
       if ("format" in d) return open("赛制说明","<p>分为 A、B 两组，组内单循环，各组前四名交叉进行淘汰赛。半决赛胜者争夺冠军，负者争夺季军。</p><p>"+esc($("rulesCopy").textContent)+"</p>");
       if ("follow" in d) {
+        const fromDialog=dialog().open;
         try { localStorage.setItem("sufa:team",d.follow); }
-        catch { $("dialogStatus").textContent="浏览器未允许保存，暂时无法关注。"; return; }
-        dialog().close();
-        renderPersonal(MatchCentre.games());
-        if(d.follow) $("personal").scrollIntoView({block:"nearest"});
+        catch {
+          const warning="浏览器未允许保存，暂时无法关注。";
+          if (fromDialog) $("dialogStatus").textContent=warning;
+          else message(warning);
+          return;
+        }
+        if (fromDialog) dialog().close();
+        const games=MatchCentre.games();
+        renderPersonal(games);
+        Spectator.club($("teamFilter").value,games);
+        if (!fromDialog) {
+          message(d.follow?"已关注"+d.follow:"已取消关注");
+          $("teamCentre").querySelector("[data-follow]")?.focus({preventScroll:true});
+        } else if (d.follow) $("personal").scrollIntoView({block:"nearest"});
       }
       if ("archive" in d) {
         await switchSeason(d.archive);
         MatchCentre.select("standings");
         window.scrollTo(0,0);
       }
-      if ("squad" in d || "list" in d) MatchCentre.showTeam(d.squad || "");
+      if ("squad" in d || "list" in d) {
+        if (dialog().open) dialog().close();
+        MatchCentre.showTeam(d.squad || "");
+      }
       if ("daily" in d) {
         const games=MatchCentre.games().filter(m=>m.date===d.daily);
         if (games.length) await Posters.daily(games,button);
@@ -233,5 +254,5 @@ const Cup = (() => {
       }
     });
   }
-  return {render,bind,crest,icon,message,open,champion};
+  return {render,bind,crest,icon,message,open,champion,teamInfo,favorite};
 })();

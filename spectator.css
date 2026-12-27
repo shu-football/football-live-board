@@ -1,0 +1,127 @@
+/* Stay within the competition area. Dialogs and admin panels remain unobstructed. */
+.tab-bar {position:sticky;top:0;z-index:10}
+.stats-section :is(button,input,select,summary) {scroll-margin-top:78px}
+@media(max-width:720px) {
+  .stats-section :is(button,input,select,summary) {scroll-margin-top:58px}
+}
+@media print {.tab-bar {position:static}}
+
+/* The club view sits inside the existing fixtures tab. */
+#teamCentre {margin:14px 0;background:white;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+.club-band {background:linear-gradient(117deg,#09205b 0 49%,#0c2881 49% 75%,#0c319e 75%);color:white;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(290px,1fr) auto;gap:6px 26px;padding:20px 24px}
+.club-id,.club-tools,.club-links,.club-stats,.club-tools button,.club-links button,.club-next,.player-line {display:flex;align-items:center;gap:10px}
+.club-id {grid-area:1/1/3/2;min-width:0;overflow-wrap:anywhere}
+.club-id .crest {font-size:23px;flex-shrink:0;box-shadow:inset 0 0 0 1px #fff5;background-image:linear-gradient(140deg,#ffffff21,transparent)}
+.club-id h3 {font-size:25px;line-height:1.3}
+.club-id small,.club-tip {font-size:13px;color:#d4e3ff}
+.club-id em {font-style:normal;font-size:13px;display:inline-block;vertical-align:middle;color:#081f59;background:#ffed48;padding:2px 8px;transform:skewX(-6deg)}
+.club-stats {grid-area:1/2;justify-content:space-evenly;text-align:center}
+.club-stats span {min-width:16%;color:#dce9ff;font-size:13px}
+.club-stats span:nth-child(4) {border-left:1px solid #ffffff44;padding-left:6%}
+.club-stats b,.player-totals b {font:800 26px/1.1 var(--num);color:white;display:block}
+.club-tip {grid-area:2/2;text-align:center;font-size:12px}
+.club-tools {grid-area:1/3/3/4;flex-wrap:wrap;justify-content:flex-end}
+.club-tools button {padding:9px 13px;background:transparent;border:1px solid #ffffff55;font-size:14px;gap:5px}
+.club-tools button[aria-pressed=true] {color:#fff15a;border-color:currentColor}
+.club-tools button:hover:not(:disabled) {background:#ffffff18}
+.club-tools [data-team-link] {background:white;color:#082675}
+.club-tools [data-team-link]:hover {color:var(--blue);background:#fff9d2}
+.club-tools svg,.club-links svg {width:16px;height:16px}
+.club-next {background:white;color:var(--ink);width:100%;padding:14px 22px;border:0;gap:16px;border-radius:0;text-align:left;overflow-wrap:anywhere}
+.club-next:hover:not(:disabled),.club-links button:hover:not(:disabled) {color:var(--blue);background:#f3f7ff}
+.club-next>span,.club-next small {color:var(--mute);font-size:13px;font-weight:500}
+.club-next b {font-size:17px}
+.club-next svg {margin-left:auto;flex-shrink:0;color:var(--blue)}
+.club-links {border-top:1px solid var(--line);gap:0}
+.club-links button {background:transparent;color:var(--blue);flex:1;justify-content:center;padding:11px 4px;border:0;border-radius:0;font-size:14px}
+.club-links button+button {border-left:1px solid var(--line)}
+.club-copy {width:100%}
+.club-pk {display:inline-block;white-space:nowrap;color:#244eb4;font-size:13px;margin-left:6px}
+.club-id small span {display:inline-block;white-space:nowrap;margin-left:3px}
+@media(max-width:365px) {
+  .club-id small span {display:block;margin-left:0}
+  .club-next b .club-pk {display:block;margin-left:0}
+}
+
+/* Board search never changes a player's full-season place. */
+.rank-search {display:grid;grid-template-columns:minmax(145px,360px) minmax(100px,200px) auto 1fr;align-items:center;gap:10px;margin:14px 0}
+.rank-search label {position:relative;display:flex;align-items:center}
+.rank-search input {width:100%;padding-left:36px}
+.rank-search label svg {position:absolute;left:11px;color:var(--mute)}
+.rank-search [role=status] {font-size:13px;color:var(--mute);text-align:right}
+.rank-name {color:var(--blue);background:none;padding:7px 0;border:0;overflow-wrap:anywhere;text-align:left;font-size:inherit}
+.rank-name:hover:not(:disabled) {color:var(--blue);background:transparent;text-decoration:underline}
+:is(#cardsTable,#scorersTable) :is(td,th):nth-child(2) {text-align:left;width:32%}
+:is(#cardsTable,#scorersTable) tbody td {padding-block:3px}
+:is(#cardsTable,#scorersTable) :is(td,th):first-child {width:12%}
+:is(#cardsTable,#scorersTable) :is(td,th):nth-child(3) {width:20%}
+:is(#cardsTable,#scorersTable) td:nth-child(4) {font:800 17px/1.15 var(--num)}
+#cardsTable td:nth-child(4) {color:#825300}
+#cardsTable td:nth-child(5) {font:800 17px/1.15 var(--num);color:#a5232b}
+.player-line {margin:18px 0 12px;overflow-wrap:anywhere}
+.player-line strong {font-size:20px}
+.player-line span {margin-left:auto;color:var(--mute);min-width:20%;text-align:right}
+.player-totals {display:grid;grid-template-columns:repeat(3,1fr);background:var(--paper);padding:14px;border-radius:8px;text-align:center}
+.player-totals span {color:var(--mute);font-size:13px}
+.player-totals b {margin-top:5px;color:var(--ink)}
+.player-totals+small {display:block;margin:6px 0 16px;color:var(--mute)}
+.player-games {margin:16px 0}
+.player-games button {display:grid;gap:4px;text-align:left;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;background:white;color:var(--ink);padding:12px 0;overflow-wrap:anywhere}
+.player-games button:hover:not(:disabled) {background:var(--paper);color:var(--blue)}
+.player-games small {color:var(--mute);font-weight:400}
+.player-games span {color:var(--blue)}
+#reportFilter {display:flex;align-items:center;gap:7px;margin:14px 0;flex-wrap:wrap}
+#reportFilter span {color:var(--mute);font-size:14px;margin-right:6px}
+#reportFilter button {padding:7px 14px;background:white;color:var(--blue);border-color:var(--line)}
+#reportFilter button[aria-pressed=true] {background:var(--blue);color:white;border-color:var(--blue)}
+.report-tag,.no-report {display:block;color:#153ca4;font-size:12px}
+.no-report {color:var(--mute)}
+.match-report {margin:16px 0}
+.match-report h3 {font-size:16px;text-align:center}
+.match-report small,.report-missing {color:var(--mute);font-size:14px}
+.split-stat {display:grid;grid-template-columns:22px 1fr 56px 1fr 22px;gap:8px;align-items:center;text-align:center;margin:10px 0;font-size:14px;--fill:#164dda}
+.split-stat b {font:800 19px var(--num)}
+.split-stat .track {height:6px;background:#e7ecf7;border-radius:3px}
+.split-stat i {display:block;background:var(--fill);height:100%;border-radius:3px}
+.split-stat .track:nth-child(2) i {margin-left:auto}
+.stat-1 {--fill:#697d9f}
+.stat-2 {--fill:#efbc19}
+.stat-3 {--fill:#d33645}
+
+@media(max-width:900px) {
+  .club-band {grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:16px}
+  .club-id,.club-tools,.club-stats,.club-tip {grid-area:auto}
+  .club-tools {justify-content:flex-end}
+  .club-stats,.club-tip {grid-column:1/-1}
+  .club-stats {border-top:1px solid #ffffff33;padding-top:12px}
+  .club-next {padding:12px 16px;gap:8px}
+  .rank-search {grid-template-columns:minmax(100px,1fr) 28% auto;gap:6px}
+  .rank-search [role=status] {grid-column:1/-1;text-align:left}
+}
+@media(max-width:620px) {
+  .club-band {padding:14px 12px;gap:8px}
+  .club-tools {max-width:95px;gap:5px}
+  .club-tools button {padding:5px;font-size:12px;justify-content:center;width:92px;min-height:32px}
+  .club-id {gap:7px}
+  .club-id .crest {font-size:19px}
+  .club-id h3 {font-size:20px}
+  .club-id small,.club-tip {font-size:12px}
+  .club-id em {font-size:11px}
+  .club-stats b {font-size:23px}
+  .club-next {display:grid;grid-template-columns:auto 1fr 18px;gap:3px 9px;padding:11px 12px}
+  .club-next b {font-size:15px}
+  .club-next small {grid-column:2;font-size:12px}
+  .club-next svg {grid-area:1/3/3/4}
+  #reportFilter {gap:4px}
+  #reportFilter span {font-size:12px;margin-right:2px}
+  #reportFilter button,.rank-search button,.rank-search select {font-size:13px;padding:7px}
+  .rank-search input {font-size:16px;padding:7px 3px 7px 29px}
+  .rank-search label svg {left:7px}
+  .rank-search select,.rank-search button {height:40px}
+  .rank-search input::placeholder,.rank-search [role=status] {font-size:13px}
+  :is(#panel-scorers,#panel-cards)>.card-title-row>div {width:auto;max-width:100%;flex-wrap:wrap}
+  #cardsTable :is(th,td) {padding-inline:3px}
+  #cardsTable :is(th,td):nth-child(2) {width:28%}
+  #cardsTable :is(th,td):nth-child(3) {width:16%}
+  #cardsTable :is(th,td):is(:nth-child(4),:nth-child(5)) {width:12%}
+}

@@ -19,7 +19,8 @@ const MatchCentre = (() => {
     return groups.concat(knockout).map(m=>{
       const info = state.cardRules.fixtures?.[m.id];
       const {events,live}=MatchLog.visible(info);
-      return {...m, time:info?.time, venue:info?.venue, events:m.ready&&(m.played||live)?events:[],live:m.ready&&!m.played?live:null};
+      return Spectator.reviewed({...m, time:info?.time, venue:info?.venue, changes:Matchday.history(info),
+        events:m.ready&&(m.played||live)?events:[],live:m.ready&&!m.played?live:null});
     }).sort((a,b) => (a.date || "z").localeCompare(b.date || "z") || (a.time||"").localeCompare(b.time||""));
   }
 
@@ -56,14 +57,18 @@ const MatchCentre = (() => {
     el("featuredTitle").textContent = activeDate === today ? "今日比赛" : rows.every(m=>m.played) ? "比赛结果" : "比赛日";
     el("featuredDate").textContent = day(activeDate);
     el("featuredGames").innerHTML = rows.map(m=>'<article><button data-game="'+esc(m.id)+'"><small>' +
-      [m.label,m.time,m.venue,m.played?"完场":m.live?.phase||"待赛"].filter(Boolean).map(esc).join(" · ")+ '</small>' + pair(m) + '</button></article>').join("");
+      Matchday.badge(m)+[m.label,m.time,m.venue,m.played?"完场":m.live?.phase||"待赛"].filter(Boolean).map(esc).join(" · ")+ '</small>' + pair(m) + '</button></article>').join("");
     el("featuredGames").scrollLeft = left;
   }
 
   function filter() {
     const team = el("teamFilter").value, stage = el("stageFilter").value, status = el("statusFilter").value;
-    const list = games().filter(m => (!team || m.home === team || m.away === team) &&
-      (!stage || stage === m.group) && (!status || status===(m.played?"played":m.live?"live":"upcoming")));
+    const all=games();
+    Spectator.club(team,all);
+    const scope=all.filter(m => (!team || m.home === team || m.away === team) &&
+      (!stage || stage === m.group) && (!status || (status==="changed" ? m.changes.length : status===(m.played?"played":m.live?"live":"upcoming"))));
+    Spectator.reports(scope);
+    const list = scope.filter(Spectator.includes);
     el("fixtureCount").textContent = list.length + " 场";
     let prev;
     el("fixtures").innerHTML = list.map(m => {
@@ -71,8 +76,8 @@ const MatchCentre = (() => {
       const heading = date !== prev ? '<h3>' + day(date) + (date?'<button class="daily-poster" data-daily="'+esc(date)+'">'+Cup.icon("download")+'全天海报</button>':'') + '</h3>' : '';
       prev = date;
       return heading + '<button class="fixture" data-game="'+esc(m.id)+'"><small>' + esc(m.label) +
-        (m.time?'<time>'+esc(m.time)+'</time>':"")+'</small>' + pair(m) +
-        '<small>' + (m.played ? "完场" : m.live?.phase || (date ? "待赛" : "待定")) + (m.venue?'<em>'+esc(m.venue)+'</em>':"")+'</small></button>';
+        (m.time?'<time>'+esc(m.time)+'</time>':"")+Matchday.badge(m)+'</small>' + pair(m) +
+        '<small>' + (m.played ? "完场" : m.live?.phase || (date ? "待赛" : "待定")) + (m.venue?'<em>'+esc(m.venue)+'</em>':"") + Spectator.reportTag(m)+'</small></button>';
     }).join("") || '<div class="empty">暂无符合条件的比赛</div>';
   }
 
@@ -82,7 +87,18 @@ const MatchCentre = (() => {
       btn.classList.toggle("active",btn.dataset.tab === tab);
       btn.setAttribute("aria-pressed",String(btn.dataset.tab === tab));
     });
-    if (scroll) document.querySelector(".tab-bar").scrollIntoView({block:"start"});
+    Spectator.syncLink(tab);
+    // The sticky bar itself stays at y=0 after a long scroll. Measure the
+    // content instead so a new tab never opens halfway down the next list.
+    const tabs=document.querySelector(".tab-bar");
+    const top=document.querySelector(".stats-section").getBoundingClientRect().top;
+    const offset=top-tabs.offsetHeight-parseFloat(getComputedStyle(tabs).marginBottom);
+    if (scroll || offset < -1) window.scrollBy({top:offset,behavior:"instant"});
+    const active=tabs.querySelector(".active");
+    if (active && tabs.scrollWidth>tabs.clientWidth) {
+      const dx=active.getBoundingClientRect().left-tabs.getBoundingClientRect().left;
+      if (dx<0 || dx+active.offsetWidth>tabs.clientWidth) tabs.scrollLeft+=dx+(active.offsetWidth-tabs.clientWidth)/2;
+    }
     if (tab === "knockout") scheduleKnockoutArrowDraw();
     if (tab === "media") renderMatchMedia();
   }
@@ -138,6 +154,8 @@ const MatchCentre = (() => {
 
   function render() {
     const changed = lastSeason !== state.currentSeason;
+    Spectator.seasonChange();
+    Spectator.refreshProfile();
     if (changed) {
       activeDate = "";
       lastSeason = state.currentSeason;
@@ -164,11 +182,13 @@ const MatchCentre = (() => {
     el("cardStatusTitle").textContent = state.currentSeason==="2026" ? "总计" : "停赛状态";
     filter();
     featured();
+    Matchday.render(list);
     ties();
     Cup.render(list,phase);
   }
 
   function showTeam(team) {
+    Spectator.reset();
     el("stageFilter").value = el("statusFilter").value = "";
     el("teamFilter").value = team;
     filter();
@@ -177,6 +197,7 @@ const MatchCentre = (() => {
 
   function bind() {
     Cup.bind();
+    Spectator.bind();
     document.querySelectorAll(".tab-btn").forEach(btn=>btn.onclick = ()=>select(btn.dataset.tab));
     document.querySelectorAll("[data-jump]").forEach(btn=>btn.onclick = ()=>select(btn.dataset.jump,true));
     el("adminToggle").onclick = () => {
@@ -190,12 +211,17 @@ const MatchCentre = (() => {
       if (!btn) return;
       showTeam(btn.dataset.team);
     });
-    ["teamFilter","stageFilter","statusFilter"].forEach(id=>el(id).onchange = filter);
+    el("teamFilter").onchange=()=>{
+      Spectator.reset();
+      filter();
+      Spectator.syncLink("fixtures");
+    };
+    ["stageFilter","statusFilter"].forEach(id=>el(id).onchange=filter);
     el("allMedia").onclick = ()=>{ el("mediaDateFilter").value = ""; renderMatchMedia(); };
     el("previousDay").onclick = ()=>featured(-1);
     el("nextDay").onclick = ()=>featured(1);
     ["A","B"].forEach(g=>el("teamNamesInput"+g).oninput=estimate);
     estimate();
   }
-  return { render, bind, games, estimate, select, day, showTeam };
+  return { render, bind, games, estimate, select, day, showTeam, filter };
 })();

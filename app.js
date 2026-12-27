@@ -245,7 +245,8 @@ function useOfflineSeason() {
   cloudBaseline = null;
   clearAdminSession();
   const cached = loadLocal();
-  const source = cached ? "本机缓存，可能不是最新" : state.currentSeason === "2026" ? "历史资料，非实时赛果" : "暂无本机缓存";
+  const complete=!cached && state.currentSeason==="2026" && Spectator.fallback();
+  const source = complete ? "2026 赛季档案 · 个人榜需联网" : cached ? "本机缓存，可能不是最新" : state.currentSeason === "2026" ? "历史资料，非实时赛果" : "暂无本机缓存";
   state.syncStatus = `云端不可用 · 只读 · ${source}`;
 }
 
@@ -279,6 +280,7 @@ async function switchSeason(newSeason) {
   state.seasonLoading = false;
   const url = new URL(window.location.href);
   url.searchParams.set("season", newSeason);
+  if (changedSeason) { url.searchParams.delete("team"); url.searchParams.delete("match"); }
   if (url.protocol !== "file:") window.history.replaceState(null, "", url);
   renderSeasonSelector();
   populateTeamSelects();
@@ -765,9 +767,10 @@ function renderScorers() {
   const tbody = document.querySelector("#scorersTable tbody");
   const sorted = SeasonStats.current().scorers;
   tbody.innerHTML = sorted.map((s, i) => `<tr>
-    <td>${i + 1}</td><td>${DomUtils.escapeHtml(s.player)}</td><td>${DomUtils.escapeHtml(s.team)}</td><td>${Number(s.goals) || 0}</td>
+    <td>${i + 1}</td><td>${Spectator.playerButton(s)}</td><td>${DomUtils.escapeHtml(s.team)}</td><td>${Number(s.goals) || 0}</td>
     <td>${statSource(s,"scorer")}</td>
   </tr>`).join("");
+  Spectator.filterRanks("scorers");
 }
 
 function renderCards() {
@@ -801,10 +804,11 @@ function renderCards() {
       }
     }
     return `<tr class="${rowClass}">
-      <td>${i + 1}</td><td>${DomUtils.escapeHtml(c.player)}</td><td>${DomUtils.escapeHtml(c.team)}</td><td>${Number(c.yellow) || 0}</td><td>${Number(c.red) || 0}</td><td>${DomUtils.escapeHtml(statusText)}</td>
+      <td>${i + 1}</td><td>${Spectator.playerButton(c)}</td><td>${DomUtils.escapeHtml(c.team)}</td><td>${Number(c.yellow) || 0}</td><td>${Number(c.red) || 0}</td><td>${DomUtils.escapeHtml(statusText)}</td>
       <td>${statSource(c,"card")}</td>
     </tr>`;
   }).join("");
+  Spectator.filterRanks("cards");
 }
 
 function pendingReds(card) {
@@ -917,7 +921,7 @@ function bindIfExists(selector, eventName, handler) {
   el.addEventListener(eventName, handler);
 }
 
-async function saveCloudAll() {
+async function saveCloudAll(fixtureId) {
   if (state.mode === "local") return;
   if (state.mode !== "cloud" || !state.canEdit || state.isMediaOnly || state.seasonLoading ||
       state.currentSeason !== cloudBaseline?.season || !cloudBaseline.tables.players) {
@@ -928,14 +932,28 @@ async function saveCloudAll() {
   const snapshot = CloudSync.buildSeasonSnapshot(state);
   state.cloudSaving = true;
   try {
-    await CloudSync.saveSeasonSnapshot(state.supabase, snapshot, cloudBaseline);
+    const original = snapshot.tables;
+    await CloudSync.saveSeasonSnapshot(state.supabase, snapshot, cloudBaseline, fixtureId);
+    if (snapshot.tables !== original) adoptRemoteResults(snapshot);
     cloudBaseline = snapshot;
   } catch (error) {
+    if (error.code === "SEASON_CONFLICT" && error.current?.season === state.currentSeason) {
+      cloudBaseline = error.current;
+      adoptRemoteResults(cloudBaseline);
+      renderAll();
+      throw error;
+    }
     // Multi-table operations may have only partially succeeded. Require a fresh
     // read instead of letting the next edit overwrite the other tables.
     cloudBaseline = null;
     throw error;
   } finally { state.cloudSaving = false; }
+}
+
+function adoptRemoteResults(snapshot) {
+  const data = CloudSync.seasonData(snapshot, snapshot.season === "2026" ? CONFIG.knockoutMatches : []);
+  Object.assign(state, data, {lastNoticeHash:data.cardRules.lastNoticeHash || ""});
+  normalizeState();
 }
 
 async function loadCloudData(signal) {
@@ -1051,7 +1069,15 @@ function parseNotice(raw) {
       } else {
         match.score = [Number(x[4]), Number(x[3])];
       }
-      match.date = sec.date;
+      if (match.date !== sec.date) {
+        const slots = state.cardRules.fixtures ??= {};
+        const info = slots[id] ??= {};
+        info.changes = Matchday.record(info, Matchday.slot(match.date,info.time,info.venue),
+          Matchday.slot(sec.date,info.time,info.venue));
+        match.date = sec.date;
+        const original = state.matchSchedule.find(m=>m.id===id);
+        if (original) original.date = sec.date;
+      }
     });
 
     // --- 进球 ---
@@ -1135,9 +1161,9 @@ function mustMediaEditor() {
   return false;
 }
 
-async function persistChanges(errorPrefix = "保存失败") {
+async function persistChanges(errorPrefix = "保存失败", fixtureId) {
   try {
-    await saveCloudAll();
+    await saveCloudAll(fixtureId);
     saveLocal();
     renderAll();
     return true;
@@ -1350,6 +1376,13 @@ function validateBackup(payload) {
   if (payload.cardRules != null && (typeof payload.cardRules !== "object" || Array.isArray(payload.cardRules) ||
       (payload.cardRules.yellowThreshold != null && (!nonnegative(payload.cardRules.yellowThreshold) || payload.cardRules.yellowThreshold < 1)))) {
     throw new Error("备份纪律规则无效");
+  }
+  if (Object.hasOwn(payload.cardRules || {}, "_pendingUntil")) throw new Error("备份来自未完成的保存，请重新导出。");
+  for (const slot of Object.values(payload.cardRules?.fixtures || {})) {
+    if (slot?.changes != null && (!Array.isArray(slot.changes) || !slot.changes.every(c=>Matchday.validChange(c) &&
+      [c.before,c.after].every(p=>!p.date || ScheduleUtils.isMatchDate(p.date,payload.season))))) {
+      throw new Error("备份含无效的赛程调整记录");
+    }
   }
   for (const [base, results] of [[payload.matchSchedule, payload.matches], [payload.knockoutSchedule, payload.knockoutMatches]]) {
     const ids = new Set(base.map((m) => m.id));
@@ -1564,6 +1597,7 @@ async function handleFixtureAction(event, knockout) {
   const date = dateField?.value || "";
   const dateChanged = !clearing && date !== (match.date || "");
   const slot = state.cardRules.fixtures?.[id] || {};
+  const previousSlot = Matchday.slot(match.date, slot.time, slot.venue);
   const time = document.getElementById("slot-time-"+id)?.value || "";
   const venue = document.getElementById("slot-venue-"+id)?.value.trim() || "";
   const slotChanged = !clearing && (time !== (slot.time||"") || venue !== (slot.venue||""));
@@ -1602,11 +1636,12 @@ async function handleFixtureAction(event, knockout) {
     const base = (knockout ? state.knockoutSchedule : state.matchSchedule).find(m => m.id === id);
     if (base) base.date = date;
   }
-  if (slotChanged) {
+  if (slotChanged || dateChanged) {
     state.cardRules.fixtures ??= {};
-    state.cardRules.fixtures[id] = {...slot, time, venue};
+    const changes = Matchday.record(slot, previousSlot, Matchday.slot(date,time,venue));
+    state.cardRules.fixtures[id] = {...slot, time, venue, changes};
   }
-  if (!changeDate || dateChanged || slotChanged) await persistChanges(changeDate ? "改期失败" : "保存比分失败");
+  if (!changeDate || dateChanged || slotChanged) await persistChanges(changeDate ? "改期失败" : "保存比分失败", id);
 }
 
 function bindEvents() {
@@ -1809,8 +1844,7 @@ function bindEvents() {
   });
 
   bindIfExists("#scorersTable", "click", async (e) => {
-    const btn = e.target.closest("button"); if (!btn || !mustAdmin()) return;
-    if (btn.dataset.action !== "remove-scorer") return;
+    const btn = e.target.closest('[data-action="remove-scorer"]'); if (!btn || !mustAdmin()) return;
     if (!window.confirm("确定删除该条射手记录？")) return;
     state.scorers = state.scorers.filter((x) => x.id !== btn.dataset.id);
     await persistChanges("删除射手失败");
@@ -1844,8 +1878,7 @@ function bindEvents() {
   });
 
   bindIfExists("#cardsTable", "click", async (e) => {
-    const btn = e.target.closest("button"); if (!btn || !mustAdmin()) return;
-    if (btn.dataset.action !== "remove-card") return;
+    const btn = e.target.closest('[data-action="remove-card"]'); if (!btn || !mustAdmin()) return;
     if (!window.confirm("确定删除该条红黄牌记录？")) return;
     state.cards = state.cards.filter((x) => x.id !== btn.dataset.id);
     await persistChanges("删除红黄牌失败");
@@ -2316,6 +2349,10 @@ async function reconnectBoard() {
 }
 
 async function init() {
+  AccountRecovery.bind(() => window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { persistSession:false, autoRefreshToken:false, detectSessionInUrl:false,
+      storageKey:"sufa-recovery", flowType:"implicit" }
+  }).auth);
   try { migrateV3toV4(); } catch { /* A blocked local cache must not break cloud reads. */ }
   state.currentSeason = requestedSeason() || "2026";
   saveKnownSeasons([...getKnownSeasons(), state.currentSeason]);

@@ -19,7 +19,15 @@ function slot(s, season) {
   check(!venue || label(venue,30), "请检查场地名称。");
   return {date,time,venue};
 }
-function project(source, {names=false, updated="", matchday=false}={}) {
+function project(source, options) {
+  return projectCup(source,options,false);
+}
+// Only the reviewed, offline results builder uses the legacy rules. Never
+// let a URL parameter, a local backup or a network response opt into them.
+function projectLegacyResults(source) {
+  return projectCup(source,{},true);
+}
+function projectCup(source, {names=false, updated="", matchday=false}={},legacy) {
   // true is reserved for synthetic demos / user-selected offline backups.
   // Network requests use a server-side Set of exact [team, player] pairs.
   const partial=names instanceof Set;
@@ -27,7 +35,7 @@ function project(source, {names=false, updated="", matchday=false}={}) {
   const hasNames=names===true || (partial && names.size>0);
   check(source && typeof source==="object" && !Array.isArray(source),"请使用网站导出的赛季备份。");
   const season = source.season || source.currentSeason;
-  check(typeof season==="string" && /^20\d\d$/.test(season) && season>="2027","请选择 2027 或以后的学院杯备份。");
+  check(legacy ? season==="2026" : typeof season==="string" && /^20\d\d$/.test(season) && season>="2027","请选择 2027 或以后的学院杯备份。");
   const {groupATeams:a,groupBTeams:b,matches,knockoutMatches:ko,cardRules:rules={}}=source;
   check(rules && typeof rules==="object" && !Array.isArray(rules),"备份中的赛季规则不正确。");
   check(!Object.hasOwn(rules,"_pendingUntil"), "赛果正在保存，稍后再试。");
@@ -55,8 +63,11 @@ function project(source, {names=false, updated="", matchday=false}={}) {
   const groups = [a,b].map((list,i)=>{
     const code = i?"B":"A", games = matches.filter(m=>m.group===code);
     const complete = Schedule.completeRoundRobin(list,games);
-    const rows = Rankings.calculate(list,games,rules.tieDecisions).map((r,index)=>({
-      name:r.team,rank:complete && r.pendingTie ? null : r.played ? index+1 : 0,
+    const ranks = Rankings.calculate(list,games,rules.tieDecisions);
+    // The original 2026 board used overall goal difference, not head-to-head.
+    if(legacy)ranks.sort((x,y)=>y.points-x.points || y.gd-x.gd || y.gf-x.gf || x.team.localeCompare(y.team,"zh-CN"));
+    const rows = ranks.map((r,index)=>({
+      name:r.team,rank:!legacy && complete && r.pendingTie ? null : r.played ? index+1 : 0,
       played:r.played, win:r.win, draw:r.draw, lose:r.lose, gf:r.gf, ga:r.ga, gd:r.gd, points:r.points
     }));
     return {code,complete,rows};
@@ -151,4 +162,4 @@ function project(source, {names=false, updated="", matchday=false}={}) {
   check(JSON.stringify(result).length<230000, "本次公开数据过大，请先核对重复记录。");
   return result;
 }
-module.exports={project};
+module.exports={project,projectLegacyResults};

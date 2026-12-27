@@ -58,7 +58,9 @@ run(async (p,$)=>{
     testFeed.snapshot.seasonConfig.updated_at="2027-04-01";
   });
   // No second notification or revision for the score row that arrives after the claim.
-  await p.waitForFunction(()=>testFeed.reads.filter(t=>t==="matches").length>=3 &&
+  // A failed revision check now stops before the score-table read.
+  await p.waitForFunction(()=>testFeed.reads.filter(t=>t==="season_config").length>=3 &&
+    testFeed.reads.filter(t=>t==="matches").length>=2 &&
     document.querySelector("#feedStatus").textContent.includes("自动更新中"));
   assert.match(await $("#cupDialog").innerText(),/1 : 0/);
   await p.evaluate(()=>{

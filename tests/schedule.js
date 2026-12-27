@@ -51,14 +51,14 @@ state.knockoutSchedule = state.knockoutMatches.map(m => ({ ...m }));
 const elements = new Map();
 function el(id) {
   if (!elements.has(id)) elements.set(id, {
-    value: "", textContent: "", innerHTML: "", classList: { toggle() {} },
+    value: "", textContent: "", innerHTML: "", classList: { toggle() {}, remove() {}, add() {} }, style:{setProperty(){}},
     closest: () => null, querySelector: child => el(id + child), querySelectorAll: () => []
   });
   return elements.get(id);
 }
 let decision = true, tied = false, clears = 0, saves = 0, generate;
 const ctx = vm.createContext({
-  ScheduleUtils, PitchPlan: require("../planner"), DomUtils, state, alert() {}, mustAdmin: () => true,
+  ScheduleUtils, Matchday:require("../matchday"), PitchPlan: require("../planner"), DomUtils, state, alert() {}, mustAdmin: () => true,
   window: { confirm: () => decision },
   document: { getElementById: el, querySelector: s => el(s.slice(1)), addEventListener() {} },
   MatchLog: {visible: info => ({live:info?.live})}, Cup: {icon:()=>"",crest:()=>""},

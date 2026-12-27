@@ -7,7 +7,8 @@ const site = "http://127.0.0.1";
 module.exports = async function run(test) {
   const browser = await chromium.launch({ channel:"msedge", headless:true });
   try {
-    const page = await browser.newPage({serviceWorkers:"block",reducedMotion:"reduce",timezoneId:"Asia/Shanghai"});
+    const context = await browser.newContext({serviceWorkers:"block",reducedMotion:"reduce",timezoneId:"Asia/Shanghai"});
+    const page = await context.newPage();
     const errors = [], dialogs = [], remote = [];
     page.on("pageerror", e=>errors.push(e.name));
     page.on("console", msg=>{

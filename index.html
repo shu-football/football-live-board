@@ -10,7 +10,9 @@
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./cup.css" />
   <link rel="stylesheet" href="./staff-invites.css" />
+  <link rel="stylesheet" href="./matchday.css" />
   <link rel="stylesheet" href="./finals.css" />
+  <link rel="stylesheet" href="./spectator.css" />
 </head>
 <body>
   <header class="masthead">
@@ -57,6 +59,7 @@
           <input id="adminEmail" type="email" required autocomplete="username" aria-label="登录邮箱" placeholder="登录邮箱" />
           <input id="adminPassword" type="password" required autocomplete="current-password" aria-label="登录密码" placeholder="登录密码" />
           <button type="submit">管理员登录</button>
+          <button type="button" id="forgotPassword" class="secondary">忘记密码？</button>
         </form>
         <details class="media-editor-only" id="staffPassword">
           <summary>密码管理</summary>
@@ -232,6 +235,8 @@
     </section>
     </div>
     <section id="personal" hidden></section>
+    <section id="seasonRoad" aria-label="赛季进度" hidden></section>
+    <aside id="changeNotice" aria-label="最新赛程调整" hidden></aside>
     <section class="matchday" id="featured" aria-label="比赛日" hidden>
       <div class="day-heading"><b id="featuredTitle">比赛日</b><time id="featuredDate"></time></div>
       <div id="featuredGames"></div>
@@ -317,9 +322,11 @@
           <div class="action-line">
             <select id="teamFilter" aria-label="按球队筛选"><option value="">全部球队</option></select>
             <select id="stageFilter" aria-label="按阶段筛选"><option value="">全部阶段</option><option value="A">A 组</option><option value="B">B 组</option><option value="KO">淘汰赛</option></select>
-            <select id="statusFilter" aria-label="按状态筛选"><option value="">全部状态</option><option value="upcoming">待赛</option><option value="live">进行中</option><option value="played">已完赛</option></select>
+            <select id="statusFilter" aria-label="按状态筛选"><option value="">全部状态</option><option value="upcoming">待赛</option><option value="live">进行中</option><option value="played">已完赛</option><option value="changed">有调整记录</option></select>
           </div>
         </div>
+        <section id="teamCentre" hidden aria-label="球队档案"></section>
+        <div id="reportFilter" hidden></div>
         <div id="fixtures"></div>
       </div>
       <div id="panel-scorers" class="tab-panel hidden">
@@ -414,7 +421,9 @@
           <div class="road-help">
             <span id="routeLabel" role="status"></span>
             <button type="button" id="clearRoute" hidden>取消高亮</button>
+            <button type="button" id="replayRoad" class="secondary" hidden>回放晋级</button>
           </div>
+          <div id="routeSteps" hidden></div>
           <div id="roundNav" role="group" aria-label="查看淘汰赛轮次">
             <button data-page="0">八强赛</button><button data-page="1">半决赛</button><button data-page="2">决赛 · 季军赛</button>
           </div>
@@ -449,11 +458,27 @@
     <div id="seasonMetrics" aria-live="polite"></div>
   </main>
   <dialog id="cupDialog" aria-labelledby="dialogTitle"></dialog>
+  <dialog id="recoveryDialog" aria-labelledby="recoveryTitle">
+    <header><h2 id="recoveryTitle">找回密码</h2><button type="button" class="secondary" id="closeRecovery">关闭</button></header>
+    <p id="recoveryIntro"></p>
+    <form id="requestRecovery" hidden>
+      <label>账号邮箱<input type="email" autocomplete="email" required maxlength="254" id="recoveryEmail"></label>
+      <button type="submit">发送重设链接</button>
+    </form>
+    <form id="setRecovery" hidden>
+      <label>新密码<input autocomplete="new-password" type="password" required minlength="8" id="recoveryPassword" placeholder="至少 8 位"></label>
+      <label>再次输入新密码<input autocomplete="new-password" type="password" required minlength="8" id="recoveryRepeat"></label>
+      <button type="submit">保存新密码</button>
+    </form>
+    <p role="status" id="recoveryStatus"></p>
+    <button type="button" id="retryRecovery" hidden>重新申请链接</button>
+  </dialog>
   <div id="cupNotice" role="status" hidden></div>
   <footer class="wrap"><span>上海大学足球协会</span><span>SUFA &nbsp; / &nbsp; COLLEGE CUP</span></footer>
 
   <script id="tool-html2canvas" type="application/json" data-src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
   <script id="tool-XLSX" type="application/json" data-src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="./recovery.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./dom-utils.js"></script>
   <script src="./schedule-utils.js"></script>
@@ -461,6 +486,7 @@
   <script src="./cloud-sync.js"></script>
   <script src="./rankings.js"></script>
   <script src="./match-centre.js"></script>
+  <script src="./matchday.js"></script>
   <script src="./cup.js"></script>
   <script src="./finals.js"></script>
   <script src="./score-feed.js"></script>
@@ -470,6 +496,8 @@
   <script src="./planner.js"></script>
   <script src="./roster.js"></script>
   <script src="./staff-invites.js"></script>
+  <script type="application/json" id="seasonReview"></script>
+  <script src="./spectator.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

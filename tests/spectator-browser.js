@@ -1,0 +1,96 @@
+// Built-site visitor regression: no real people, cloud requests or writes.
+const assert=require("node:assert/strict");
+const run=require("./local-site");
+run(async (page,$,dialogs)=>{
+  // Disable the SDK to reproduce a first visit with no data connection.
+  await page.route("**/vendor/supabase.js",r=>r.fulfill({contentType:"text/javascript",body:""}));
+  const base="http://127.0.0.1/?season=2026";
+  const toTeam=t=>base+"&team="+encodeURIComponent(t);
+  await page.goto(toTeam("机自")+"&extra=ignore#notes");
+  await $("#teamCentre").waitFor();
+  assert.ok(await page.evaluate(()=>state.mode==="offline" && !state.canEdit && !state.players.length));
+  assert.equal(await $("#headline").textContent(),"机自夺冠");
+  assert.equal(await $("#fixtures .fixture").count(),9);
+  assert.match(await $(".club-next").textContent(),/点球 4 : 2.*6月14日/);
+  assert.equal(await $(".club-stats").textContent(),"7胜2平0负24进球0失球");
+  assert.equal(await $("#scorersTable tbody tr").count(),0,"do not show the rehearsal board");
+  assert.equal(await page.evaluate(()=>localStorage.getItem("sufa:team")),null);
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:undefined,configurable:true}));
+  await $("[data-team-link]").click();
+  assert.equal(await $(".club-copy").inputValue(),toTeam("机自"));
+  await $("[data-close]").click();
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:async s=>{window.copied=s;}}}));
+  await $("[data-team-link]").click();
+  assert.equal(await page.evaluate(()=>window.copied),toTeam("机自"));
+  await $("#teamCentre [data-follow]").click();
+  await $("#teamFilter").selectOption("");
+  assert.equal(new URL(page.url()).searchParams.has("team"),false);
+  assert.equal(await $("#fixtures .fixture").count(),50);
+  assert.equal(await $(".report-tag").count(),44);
+  await $("#stageFilter").selectOption("KO");
+  assert.equal(await $('[data-reports="yes"]').innerText(),"有公告 4");
+  await $('[data-reports="no"]').click();
+  assert.equal(await $(".fixture").count(),4);
+  await $(".fixture").last().click();
+  assert.match(await $("#cupDialog").textContent(),/未收录本场/);
+  await $("[data-close]").click();
+  await $("#stageFilter").selectOption("");
+  assert.equal(await $(".fixture").count(),6);
+  await $('[data-reports="yes"]').click();
+  assert.equal(await $(".fixture").count(),44);
+  for(const [id,expected] of [["B-R1-2",/弃赛/],["B-R1-3",/乌龙球/]]){
+    await $('.fixture[data-game="'+id+'"]').click();
+    assert.match(await $(".match-report").textContent(),expected);
+    await $("[data-close]").click();
+  }
+
+  // Separate dates, fixtures and admin changes from archival records.
+  const flags=await page.evaluate(()=>{
+    const all=MatchCentre.games(), valid=all.find(g=>g.review), final=all.find(g=>g.round==="Final");
+    const {review,...v}=valid, {review:omit,...f}=final;
+    const moved={...f,date:"2026-06-01"};
+    const old={...f,date:"2026-05-29"};
+    const corrected=Spectator.reviewed(old);
+    state.cardRules.knockoutDates={[f.id]:old.date};
+    return [corrected.date,old.date,Spectator.reviewed(old).date,Spectator.reviewed(moved).date,
+      ...[{date:"2026-06-01"},{home:"其他"},{score:[90,88]},{penalty:[4,2]}].map(p=>!!Spectator.reviewed({...v,...p}).review)];
+  });
+  assert.deepEqual(flags,["2026-06-14","2026-05-29","2026-05-29","2026-06-01",false,false,false,false]);
+  await page.goto(toTeam("悉商"));
+  assert.equal(await $("#teamFilter").inputValue(),"悉商");
+  assert.equal(await page.evaluate(()=>localStorage.getItem("sufa:team")),"机自");
+  await $("#seasonSelector").selectOption("2027");
+  assert.ok(!new URL(page.url()).searchParams.has("team"));
+  assert.ok(await $("#teamCentre").isHidden());
+  assert.equal(await $("#fixtures .fixture").count(),0);
+  assert.ok(await $("#reportFilter").isHidden());
+
+  // Same name, separate teams. Use event-derived stats, not a roster.
+  await page.evaluate(()=>{
+    Object.assign(state,{groupATeams:["一队","二队"],groupBTeams:[],
+      matches:[{id:"test",round:1,group:"A",home:"一队",away:"二队",date:"2027-04-20",score:[1,0]}],
+      cardRules:{fixtures:{test:{events:[{id:"g1",linked:true,side:"home",team:"一队",type:"goal",player:"同名",minute:42}]}}},
+      scorers:[{id:"manual",team:"二队",player:"同名",goals:3}],
+      cards:[{id:"card",team:"二队",player:"同名",red:1,yellow:0},{id:"alt",team:"一队",player:"ABC Test",red:0,yellow:2}]});
+    renderAll();
+  });
+  await $('[data-tab=scorers]').click();
+  await $("#panel-scorers .rank-search select").selectOption("一队");
+  assert.equal(await $("#scorersTable tbody tr:visible td").first().textContent(),"2");
+  await $("#scorersTable .rank-name:visible").click();
+  assert.match(await $(".player-games").textContent(),/42′ 进球/);
+  assert.match(await $(".player-totals").textContent(),/进球1黄牌—红牌—/);
+  await $(".player-games button").click();
+  assert.match(await $(".timeline").textContent(),/42′.*一队/);
+  await $("[data-close]").click();
+  await $('[data-tab=cards]').click();
+  const q=$("#panel-cards input[type=search]");
+  await q.fill("ａbcTEST");
+  assert.equal(await $("#cardsTable .rank-name:visible").textContent(),"ABC Test");
+  await q.fill("无结果");
+  assert.ok(await $("#cardsTable").isHidden());
+  await $("#panel-cards .rank-search button").click();
+  assert.equal(await $("#cardsTable .rank-name:visible").count(),2);
+  assert.deepEqual(dialogs,[]);
+  console.log("PASS: read-only 2026 fallback, announcements, clean links, clipboard fallback, seasons, player isolation, search and profile");
+}).catch(e=>{ console.error(e);process.exitCode=1; });
